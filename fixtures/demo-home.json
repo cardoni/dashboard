@@ -1,0 +1,701 @@
+{
+  "floors": [
+    { "id": "main", "name": "Main", "level": 1 },
+    { "id": "upper", "name": "Upstairs", "level": 2 }
+  ],
+  "areas": [
+    {
+      "id": "entry",
+      "name": "Entry",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.entry_temperature",
+      "humidityEntityId": null
+    },
+    {
+      "id": "living_room",
+      "name": "Living Room",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.living_room_temperature",
+      "humidityEntityId": "sensor.living_room_humidity"
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.kitchen_temperature",
+      "humidityEntityId": null
+    },
+    {
+      "id": "laundry",
+      "name": "Laundry",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.laundry_temperature",
+      "humidityEntityId": null
+    },
+    {
+      "id": "office",
+      "name": "Office",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.office_temperature",
+      "humidityEntityId": null
+    },
+    {
+      "id": "hall",
+      "name": "Hall",
+      "floorId": "main",
+      "temperatureEntityId": "sensor.hall_temperature",
+      "humidityEntityId": null
+    },
+    {
+      "id": "primary_bedroom",
+      "name": "Primary Bedroom",
+      "floorId": "upper",
+      "temperatureEntityId": "sensor.primary_bedroom_temperature",
+      "humidityEntityId": "sensor.primary_bedroom_humidity"
+    }
+  ],
+  "entities": [
+    {
+      "id": "alarm_control_panel.ring_alarm",
+      "name": "Ring Alarm",
+      "areaId": "entry",
+      "state": "disarmed",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Ring Alarm",
+        "code_format": "number",
+        "code_arm_required": false,
+        "supported_features": 3
+      }
+    },
+    {
+      "id": "binary_sensor.front_door",
+      "name": "Front door",
+      "areaId": "entry",
+      "state": "off",
+      "lastChanged": "2026-12-17T04:10:00.000Z",
+      "attributes": { "device_class": "door", "friendly_name": "Front door" }
+    },
+    {
+      "id": "lock.front_door",
+      "name": "Front door lock",
+      "areaId": "entry",
+      "state": "locked",
+      "lastChanged": "2026-12-17T04:10:00.000Z",
+      "attributes": { "device_class": "lock", "code_format": "number", "friendly_name": "Front door lock" }
+    },
+    {
+      "id": "binary_sensor.kitchen_window",
+      "name": "Kitchen window",
+      "areaId": "kitchen",
+      "state": "off",
+      "lastChanged": "2026-12-17T03:40:00.000Z",
+      "attributes": { "device_class": "window", "friendly_name": "Kitchen window" }
+    },
+    {
+      "id": "binary_sensor.office_window",
+      "name": "Office window",
+      "areaId": "office",
+      "state": "off",
+      "lastChanged": "2026-12-17T03:40:00.000Z",
+      "attributes": { "device_class": "window", "friendly_name": "Office window" }
+    },
+    {
+      "id": "binary_sensor.hall_motion",
+      "name": "Hall motion",
+      "areaId": "hall",
+      "state": "off",
+      "lastChanged": "2026-12-17T04:40:00.000Z",
+      "attributes": { "device_class": "motion", "friendly_name": "Hall motion" }
+    },
+    {
+      "id": "binary_sensor.living_room_motion",
+      "name": "Living room motion",
+      "areaId": "living_room",
+      "state": "off",
+      "lastChanged": "2026-12-17T04:20:00.000Z",
+      "attributes": { "device_class": "motion", "friendly_name": "Living room motion" }
+    },
+    {
+      "id": "binary_sensor.primary_bedroom_window",
+      "name": "Bedroom window",
+      "areaId": "primary_bedroom",
+      "state": "off",
+      "lastChanged": "2026-12-17T02:00:00.000Z",
+      "attributes": { "device_class": "window", "friendly_name": "Bedroom window" }
+    },
+    {
+      "id": "binary_sensor.hall_smoke",
+      "name": "Hall smoke",
+      "areaId": "hall",
+      "state": "off",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": { "device_class": "smoke", "friendly_name": "Hall smoke" }
+    },
+    {
+      "id": "climate.thermostat",
+      "name": "Thermostat",
+      "areaId": "hall",
+      "state": "heat",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Thermostat",
+        "current_temperature": 70.2,
+        "temperature": 68,
+        "hvac_modes": ["off", "heat", "cool", "auto"],
+        "hvac_action": "heating",
+        "preset_mode": "home",
+        "preset_modes": ["home", "away", "sleep"],
+        "min_temp": 60,
+        "max_temp": 80,
+        "temperature_unit": "°F",
+        "supported_features": 17
+      }
+    },
+    {
+      "id": "sensor.entry_temperature",
+      "name": "Entry temperature",
+      "areaId": "entry",
+      "state": "66.4",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Entry temperature" }
+    },
+    {
+      "id": "sensor.living_room_temperature",
+      "name": "Living room temperature",
+      "areaId": "living_room",
+      "state": "70.4",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Living room temperature" }
+    },
+    {
+      "id": "sensor.kitchen_temperature",
+      "name": "Kitchen temperature",
+      "areaId": "kitchen",
+      "state": "71.1",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Kitchen temperature" }
+    },
+    {
+      "id": "sensor.laundry_temperature",
+      "name": "Laundry temperature",
+      "areaId": "laundry",
+      "state": "68.0",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Laundry temperature" }
+    },
+    {
+      "id": "sensor.office_temperature",
+      "name": "Office temperature",
+      "areaId": "office",
+      "state": "72.0",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Office temperature" }
+    },
+    {
+      "id": "sensor.hall_temperature",
+      "name": "Hall temperature",
+      "areaId": "hall",
+      "state": "69.4",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Hall temperature" }
+    },
+    {
+      "id": "sensor.primary_bedroom_temperature",
+      "name": "Bedroom temperature",
+      "areaId": "primary_bedroom",
+      "state": "67.2",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Bedroom temperature" }
+    },
+    {
+      "id": "sensor.living_room_humidity",
+      "name": "Living room humidity",
+      "areaId": "living_room",
+      "state": "42",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "humidity", "unit_of_measurement": "%", "friendly_name": "Living room humidity" }
+    },
+    {
+      "id": "sensor.primary_bedroom_humidity",
+      "name": "Bedroom humidity",
+      "areaId": "primary_bedroom",
+      "state": "45",
+      "lastChanged": "2026-12-17T04:30:00.000Z",
+      "attributes": { "device_class": "humidity", "unit_of_measurement": "%", "friendly_name": "Bedroom humidity" }
+    },
+    {
+      "id": "sensor.attic_temperature",
+      "name": "Attic temperature",
+      "areaId": null,
+      "state": "unavailable",
+      "lastChanged": "2026-12-17T01:12:00.000Z",
+      "attributes": { "device_class": "temperature", "unit_of_measurement": "°F", "friendly_name": "Attic temperature" }
+    },
+    {
+      "id": "light.entry",
+      "name": "Entry",
+      "areaId": "entry",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:50:00.000Z",
+      "attributes": { "friendly_name": "Entry", "brightness": 140, "supported_features": 1 }
+    },
+    {
+      "id": "light.living_room_lamps",
+      "name": "Living room lamps",
+      "areaId": "living_room",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:50:00.000Z",
+      "attributes": {
+        "friendly_name": "Living room lamps",
+        "brightness": 210,
+        "color_temp_kelvin": 2700,
+        "min_color_temp_kelvin": 2200,
+        "max_color_temp_kelvin": 6500,
+        "supported_features": 3
+      }
+    },
+    {
+      "id": "light.kitchen",
+      "name": "Kitchen",
+      "areaId": "kitchen",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:48:00.000Z",
+      "attributes": {
+        "friendly_name": "Kitchen",
+        "brightness": 255,
+        "color_temp_kelvin": 3500,
+        "min_color_temp_kelvin": 2200,
+        "max_color_temp_kelvin": 6500,
+        "supported_features": 3
+      }
+    },
+    {
+      "id": "light.kitchen_pendants",
+      "name": "Kitchen pendants",
+      "areaId": "kitchen",
+      "state": "off",
+      "lastChanged": "2026-12-17T02:15:00.000Z",
+      "attributes": { "friendly_name": "Kitchen pendants", "brightness": 180, "supported_features": 1 }
+    },
+    {
+      "id": "light.office",
+      "name": "Office",
+      "areaId": "office",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": { "friendly_name": "Office", "brightness": 120, "supported_features": 1 }
+    },
+    {
+      "id": "light.laundry",
+      "name": "Laundry",
+      "areaId": "laundry",
+      "state": "off",
+      "lastChanged": "2026-12-17T03:00:00.000Z",
+      "attributes": { "friendly_name": "Laundry", "supported_features": 0 }
+    },
+    {
+      "id": "light.hall",
+      "name": "Hall",
+      "areaId": "hall",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:50:00.000Z",
+      "attributes": { "friendly_name": "Hall", "brightness": 70, "supported_features": 1 }
+    },
+    {
+      "id": "light.primary_bedroom",
+      "name": "Bedroom",
+      "areaId": "primary_bedroom",
+      "state": "off",
+      "lastChanged": "2026-12-17T02:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Bedroom",
+        "brightness": 40,
+        "color_temp_kelvin": 2400,
+        "min_color_temp_kelvin": 2200,
+        "max_color_temp_kelvin": 6500,
+        "supported_features": 3
+      }
+    },
+    {
+      "id": "light.primary_bedroom_reading",
+      "name": "Reading lamp",
+      "areaId": "primary_bedroom",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:55:00.000Z",
+      "attributes": {
+        "friendly_name": "Reading lamp",
+        "brightness": 50,
+        "color_temp_kelvin": 2700,
+        "min_color_temp_kelvin": 2200,
+        "max_color_temp_kelvin": 6500,
+        "supported_features": 3
+      }
+    },
+    {
+      "id": "switch.entry_outlet",
+      "name": "Entry outlet",
+      "areaId": "entry",
+      "state": "on",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": { "friendly_name": "Entry outlet", "device_class": "outlet" }
+    },
+    {
+      "id": "cover.living_room_shades",
+      "name": "Living room shades",
+      "areaId": "living_room",
+      "state": "open",
+      "lastChanged": "2026-12-17T03:30:00.000Z",
+      "attributes": { "friendly_name": "Living room shades", "current_position": 80, "supported_features": 15 }
+    },
+    {
+      "id": "fan.primary_bedroom",
+      "name": "Bedroom fan",
+      "areaId": "primary_bedroom",
+      "state": "off",
+      "lastChanged": "2026-12-17T02:00:00.000Z",
+      "attributes": { "friendly_name": "Bedroom fan", "percentage": 0, "supported_features": 1 }
+    },
+    {
+      "id": "scene.evening",
+      "name": "Evening",
+      "areaId": null,
+      "state": "unknown",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Evening",
+        "actions": [
+          { "entityId": "light.entry", "state": "on", "brightness": 120 },
+          { "entityId": "light.living_room_lamps", "state": "on", "brightness": 200, "color_temp_kelvin": 2700 },
+          { "entityId": "light.kitchen", "state": "on", "brightness": 180, "color_temp_kelvin": 3000 },
+          { "entityId": "light.kitchen_pendants", "state": "on", "brightness": 140 },
+          { "entityId": "light.office", "state": "on", "brightness": 100 },
+          { "entityId": "light.laundry", "state": "off" },
+          { "entityId": "light.hall", "state": "on", "brightness": 80 },
+          { "entityId": "light.primary_bedroom", "state": "off" },
+          { "entityId": "light.primary_bedroom_reading", "state": "on", "brightness": 90, "color_temp_kelvin": 2700 }
+        ]
+      }
+    },
+    {
+      "id": "scene.movie",
+      "name": "Movie",
+      "areaId": null,
+      "state": "unknown",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Movie",
+        "actions": [
+          { "entityId": "light.entry", "state": "off" },
+          { "entityId": "light.living_room_lamps", "state": "on", "brightness": 40, "color_temp_kelvin": 2200 },
+          { "entityId": "light.kitchen", "state": "off" },
+          { "entityId": "light.kitchen_pendants", "state": "off" },
+          { "entityId": "light.office", "state": "off" },
+          { "entityId": "light.laundry", "state": "off" },
+          { "entityId": "light.hall", "state": "off" }
+        ]
+      }
+    },
+    {
+      "id": "scene.goodnight",
+      "name": "Goodnight",
+      "areaId": null,
+      "state": "unknown",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Goodnight",
+        "review_marker": "secret-scene-marker",
+        "actions": [
+          { "entityId": "light.entry", "state": "off" },
+          { "entityId": "light.living_room_lamps", "state": "off" },
+          { "entityId": "light.kitchen", "state": "off" },
+          { "entityId": "light.kitchen_pendants", "state": "off" },
+          { "entityId": "light.office", "state": "off" },
+          { "entityId": "light.laundry", "state": "off" },
+          { "entityId": "light.hall", "state": "off" },
+          { "entityId": "light.primary_bedroom", "state": "off" },
+          { "entityId": "light.primary_bedroom_reading", "state": "on", "brightness": 40, "color_temp_kelvin": 2200 }
+        ]
+      }
+    },
+    {
+      "id": "media_player.living_room",
+      "name": "Living Room",
+      "areaId": "living_room",
+      "state": "playing",
+      "lastChanged": "2026-12-17T04:58:00.000Z",
+      "attributes": {
+        "friendly_name": "Living Room",
+        "media_title": "Holocene",
+        "media_artist": "Bon Iver",
+        "media_album_name": "22, A Million",
+        "entity_picture": "demo",
+        "volume_level": 0.35,
+        "is_volume_muted": false,
+        "group_members": [],
+        "supported_features": 544829,
+        "playlist_index": 0,
+        "review_marker": "secret-playlist-marker",
+        "playlist": [
+          { "title": "Holocene", "artist": "Bon Iver", "album": "22, A Million" },
+          { "title": "Myth", "artist": "Beach House", "album": "Bloom" },
+          { "title": "Midnight City", "artist": "M83", "album": "Hurry Up, We're Dreaming" }
+        ]
+      }
+    },
+    {
+      "id": "media_player.kitchen",
+      "name": "Kitchen speaker",
+      "areaId": "kitchen",
+      "state": "idle",
+      "lastChanged": "2026-12-17T03:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Kitchen speaker",
+        "volume_level": 0.28,
+        "is_volume_muted": false,
+        "group_members": [],
+        "supported_features": 544829,
+        "entity_picture": "demo"
+      }
+    },
+    {
+      "id": "media_player.primary_bedroom",
+      "name": "Bedroom speaker",
+      "areaId": "primary_bedroom",
+      "state": "idle",
+      "lastChanged": "2026-12-17T02:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Bedroom speaker",
+        "volume_level": 0.2,
+        "is_volume_muted": false,
+        "group_members": [],
+        "supported_features": 544829
+      }
+    },
+    {
+      "id": "media_player.downstairs",
+      "name": "Downstairs",
+      "areaId": "living_room",
+      "state": "idle",
+      "lastChanged": "2026-12-17T02:00:00.000Z",
+      "attributes": {
+        "friendly_name": "Downstairs",
+        "media_title": "House mix",
+        "media_artist": "Various",
+        "media_album_name": "Rooms",
+        "volume_level": 0.3,
+        "is_volume_muted": false,
+        "group_members": [],
+        "supported_features": 544829,
+        "entity_picture": "demo"
+      }
+    },
+    {
+      "id": "media_player.living_room_tv",
+      "name": "Living room TV",
+      "areaId": "living_room",
+      "state": "off",
+      "lastChanged": "2026-12-17T03:10:00.000Z",
+      "attributes": {
+        "friendly_name": "Living room TV",
+        "supported_features": 20869,
+        "volume_level": 0.15,
+        "is_volume_muted": false
+      }
+    },
+    {
+      "id": "sensor.washer_status",
+      "name": "Washer",
+      "areaId": "laundry",
+      "state": "running",
+      "lastChanged": "2026-12-17T04:40:00.000Z",
+      "attributes": {
+        "friendly_name": "Washer",
+        "demo_countdown": true,
+        "remaining_seconds": 32,
+        "duration_seconds": 90,
+        "power_entity": "sensor.washer_power",
+        "finished_entity": "sensor.washer_finished_at",
+        "runtime_entity": "sensor.washer_run_time"
+      }
+    },
+    {
+      "id": "sensor.washer_run_time",
+      "name": "Washer runtime",
+      "areaId": "laundry",
+      "state": "58",
+      "lastChanged": "2026-12-17T04:40:00.000Z",
+      "attributes": { "friendly_name": "Washer runtime", "unit_of_measurement": "s" }
+    },
+    {
+      "id": "sensor.washer_power",
+      "name": "Washer power",
+      "areaId": "laundry",
+      "state": "418",
+      "lastChanged": "2026-12-17T04:40:00.000Z",
+      "attributes": { "device_class": "power", "unit_of_measurement": "W", "friendly_name": "Washer power" }
+    },
+    {
+      "id": "binary_sensor.washer_door",
+      "name": "Washer door",
+      "areaId": "laundry",
+      "state": "off",
+      "lastChanged": "2026-12-17T04:40:00.000Z",
+      "attributes": { "device_class": "door", "friendly_name": "Washer door" }
+    },
+    {
+      "id": "sensor.washer_finished_at",
+      "name": "Washer finished",
+      "areaId": "laundry",
+      "state": "none",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": { "friendly_name": "Washer finished", "device_class": "timestamp" }
+    },
+    {
+      "id": "sensor.dryer_status",
+      "name": "Dryer",
+      "areaId": "laundry",
+      "state": "idle",
+      "lastChanged": "2026-12-17T02:20:00.000Z",
+      "attributes": { "friendly_name": "Dryer", "remaining_seconds": 0, "duration_seconds": 0 }
+    },
+    {
+      "id": "sensor.dryer_run_time",
+      "name": "Dryer runtime",
+      "areaId": "laundry",
+      "state": "0",
+      "lastChanged": "2026-12-17T02:20:00.000Z",
+      "attributes": { "friendly_name": "Dryer runtime", "unit_of_measurement": "s" }
+    },
+    {
+      "id": "sensor.dryer_power",
+      "name": "Dryer power",
+      "areaId": "laundry",
+      "state": "0",
+      "lastChanged": "2026-12-17T02:20:00.000Z",
+      "attributes": { "device_class": "power", "unit_of_measurement": "W", "friendly_name": "Dryer power" }
+    },
+    {
+      "id": "binary_sensor.dryer_door",
+      "name": "Dryer door",
+      "areaId": "laundry",
+      "state": "off",
+      "lastChanged": "2026-12-17T02:20:00.000Z",
+      "attributes": { "device_class": "door", "friendly_name": "Dryer door" }
+    },
+    {
+      "id": "sensor.dryer_finished_at",
+      "name": "Dryer finished",
+      "areaId": "laundry",
+      "state": "none",
+      "lastChanged": "2026-12-17T01:00:00.000Z",
+      "attributes": { "friendly_name": "Dryer finished", "device_class": "timestamp" }
+    },
+    {
+      "id": "binary_sensor.wan",
+      "name": "Internet",
+      "areaId": null,
+      "state": "on",
+      "lastChanged": "2026-12-17T00:10:00.000Z",
+      "attributes": { "device_class": "connectivity", "friendly_name": "Internet" }
+    },
+    {
+      "id": "sensor.wan_latency",
+      "name": "Latency",
+      "areaId": null,
+      "state": "14",
+      "lastChanged": "2026-12-17T04:55:00.000Z",
+      "attributes": { "unit_of_measurement": "ms", "friendly_name": "Latency", "device_class": "duration" }
+    },
+    {
+      "id": "sensor.wan_jitter",
+      "name": "Jitter",
+      "areaId": null,
+      "state": "2",
+      "lastChanged": "2026-12-17T04:55:00.000Z",
+      "attributes": { "unit_of_measurement": "ms", "friendly_name": "Jitter", "device_class": "duration" }
+    },
+    {
+      "id": "sensor.wan_packet_loss",
+      "name": "Packet loss",
+      "areaId": null,
+      "state": "0",
+      "lastChanged": "2026-12-17T04:55:00.000Z",
+      "attributes": { "unit_of_measurement": "%", "friendly_name": "Packet loss" }
+    },
+    {
+      "id": "sensor.speedtest_download",
+      "name": "Download",
+      "areaId": null,
+      "state": "640",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": {
+        "unit_of_measurement": "Mbit/s",
+        "friendly_name": "Download",
+        "device_class": "data_rate",
+        "demo_speed": true,
+        "demo_speed_base": 640
+      }
+    },
+    {
+      "id": "sensor.speedtest_upload",
+      "name": "Upload",
+      "areaId": null,
+      "state": "40",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": {
+        "unit_of_measurement": "Mbit/s",
+        "friendly_name": "Upload",
+        "device_class": "data_rate",
+        "demo_speed": true,
+        "demo_speed_base": 40
+      }
+    },
+    {
+      "id": "sensor.speedtest_ping",
+      "name": "Speed test ping",
+      "areaId": null,
+      "state": "12",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "attributes": {
+        "unit_of_measurement": "ms",
+        "friendly_name": "Speed test ping",
+        "demo_speed": true,
+        "demo_speed_base": 12
+      }
+    },
+    {
+      "id": "binary_sensor.office_printer",
+      "name": "Office printer",
+      "areaId": "office",
+      "state": "off",
+      "lastChanged": "2026-12-17T03:12:00.000Z",
+      "attributes": { "device_class": "connectivity", "friendly_name": "Office printer" }
+    },
+    {
+      "id": "binary_sensor.access_point",
+      "name": "Access point",
+      "areaId": "office",
+      "state": "on",
+      "lastChanged": "2026-12-17T00:10:00.000Z",
+      "attributes": { "device_class": "connectivity", "friendly_name": "Access point" }
+    },
+    {
+      "id": "binary_sensor.home_hub",
+      "name": "Home hub",
+      "areaId": "office",
+      "state": "on",
+      "lastChanged": "2026-12-17T00:10:00.000Z",
+      "attributes": { "device_class": "connectivity", "friendly_name": "Home hub" }
+    },
+    {
+      "id": "sensor.diagnostic_rssi",
+      "name": "Signal strength",
+      "areaId": "office",
+      "state": "-48",
+      "lastChanged": "2026-12-17T04:00:00.000Z",
+      "entityCategory": "diagnostic",
+      "attributes": { "unit_of_measurement": "dBm", "friendly_name": "Signal strength", "device_class": "signal_strength" }
+    }
+  ]
+}
