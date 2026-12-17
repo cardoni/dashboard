@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Cardoni Home Dashboard — macOS LaunchAgent (Production Template)
+
+  Deployment notes:
+  1. Run as a dedicated, non-admin automation macOS user (e.g., "dashboard").
+  2. Replace "/Users/dashboard" below with that user's actual home directory
+     (launchd does not expand "~").
+  3. Create the log directory first:
+       mkdir -p ~/Library/Logs/cardoni-dashboard
+  4. Copy to ~/Library/LaunchAgents/com.cardoni.dashboard.plist and load:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.cardoni.dashboard.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.cardoni.dashboard</string>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/dashboard/code/dashboard</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/dashboard/code/dashboard/.venv/bin/uvicorn</string>
+    <string>backend.main:app</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>8420</string>
+    <string>--env-file</string>
+    <string>/Users/dashboard/code/dashboard/.env</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+    <key>DASHBOARD_HOST</key>
+    <string>127.0.0.1</string>
+    <key>DASHBOARD_PORT</key>
+    <string>8420</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>ProcessType</key>
+  <string>Standard</string>
+
+  <key>StandardOutPath</key>
+  <string>/Users/dashboard/Library/Logs/cardoni-dashboard/stdout.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/dashboard/Library/Logs/cardoni-dashboard/stderr.log</string>
+</dict>
+</plist>

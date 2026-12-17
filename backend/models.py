@@ -1,0 +1,336 @@
+"""Typed domain models for the Cardoni Home Dashboard MVP.
+
+Shared contract between FastAPI BFF, Home Assistant adapter, Home Simulator,
+and React/TypeScript frontend (mirrored in frontend/src/types/dashboard.ts).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+# --- Rooms & Areas ---
+
+class RoomSummary(BaseModel):
+    id: str
+    name: str
+    floor: str = "Main Floor"
+    icon: str = "home"
+    temperature_f: float | None = None
+    humidity_pct: float | None = None
+    lights_on: int = 0
+    lights_total: int = 0
+    occupancy: bool = False
+    media_playing: bool = False
+
+
+# --- Security & Ring Alarm ---
+
+AlarmState = Literal[
+    "disarmed",
+    "armed_home",
+    "armed_away",
+    "arming",
+    "pending",
+    "triggered",
+]
+
+
+class SecuritySensor(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    sensor_type: Literal["contact", "motion", "glass_break", "smoke", "flood", "tamper"]
+    state: Literal["closed", "open", "clear", "detected", "triggered", "unavailable"]
+    battery_pct: int | None = None
+    last_changed: datetime
+
+
+class SecurityCamera(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    status: Literal["online", "offline", "recording"]
+    last_motion: datetime | None = None
+    last_event_summary: str | None = None
+    snapshot_url: str | None = None
+    battery_pct: int | None = None
+
+
+class RingSummaryItem(BaseModel):
+    id: str
+    camera: str
+    timestamp: datetime
+    summary: str
+    severity: Literal["info", "attention", "alert"] = "info"
+
+
+class SecuritySystem(BaseModel):
+    alarm_entity_id: str = "alarm_control_panel.ring_alarm"
+    state: AlarmState = "armed_home"
+    delay_seconds_remaining: int = 0
+    changed_by: str | None = None
+    last_changed: datetime
+    pin_required_for_disarm: bool = True
+    sensors: list[SecuritySensor] = Field(default_factory=list)
+    cameras: list[SecurityCamera] = Field(default_factory=list)
+    ring_summaries: list[RingSummaryItem] = Field(default_factory=list)
+    ring_summarizer_connected: bool = False
+
+
+# --- Climate & Thermostat ---
+
+HvacMode = Literal["off", "heat", "cool", "heat_cool", "auto", "fan_only"]
+HvacAction = Literal["idle", "heating", "cooling", "fan", "off"]
+
+
+class HistoryPoint(BaseModel):
+    timestamp: datetime
+    value: float
+
+
+class Thermostat(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    current_temp_f: float
+    target_temp_f: float
+    target_temp_low_f: float | None = None
+    target_temp_high_f: float | None = None
+    humidity_pct: float | None = None
+    hvac_mode: HvacMode = "heat_cool"
+    hvac_action: HvacAction = "idle"
+    preset_mode: Literal["home", "away", "sleep", "eco"] = "home"
+    fan_mode: Literal["auto", "on", "circulate"] = "auto"
+    min_temp_f: float = 55.0
+    max_temp_f: float = 85.0
+    history_24h: list[HistoryPoint] = Field(default_factory=list)
+
+
+class RoomClimateSensor(BaseModel):
+    id: str
+    room_id: str
+    room_name: str
+    temperature_f: float
+    humidity_pct: float | None = None
+    history_24h: list[HistoryPoint] = Field(default_factory=list)
+
+
+class ClimateState(BaseModel):
+    thermostats: list[Thermostat] = Field(default_factory=list)
+    room_sensors: list[RoomClimateSensor] = Field(default_factory=list)
+    outdoor_temp_f: float | None = None
+    outdoor_condition: str | None = None
+
+
+# --- Lights & Scenes ---
+
+class LightEntity(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    is_on: bool = False
+    brightness_pct: int = Field(default=100, ge=0, le=100)
+    color_temp_k: int | None = None
+    min_kelvin: int = 2200
+    max_kelvin: int = 6500
+    supports_dimming: bool = True
+    supports_color_temp: bool = True
+    power_w: float | None = None
+
+
+class SceneEntity(BaseModel):
+    id: str
+    name: str
+    icon: str = "sparkles"
+    room_id: str | None = None
+    description: str = ""
+
+
+# --- Music & Multi-Room Speaker Grouping ---
+
+class MediaPlayer(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    state: Literal["playing", "paused", "idle", "off", "buffering"] = "idle"
+    volume_pct: int = Field(default=35, ge=0, le=100)
+    is_muted: bool = False
+    media_title: str | None = None
+    media_artist: str | None = None
+    media_album: str | None = None
+    media_artwork_url: str | None = None
+    media_duration_s: int | None = None
+    media_position_s: int | None = None
+    source: str | None = None
+    source_list: list[str] = Field(default_factory=list)
+    group_leader_id: str | None = None
+    group_members: list[str] = Field(default_factory=list)
+    supports_grouping: bool = True
+    ecosystem: Literal["sonos", "airplay", "music_assistant", "chromecast", "generic"] = "sonos"
+
+
+# --- Smart Appliances (Washer & Dryer) ---
+
+ApplianceStatus = Literal["idle", "running", "paused", "done", "error"]
+
+
+class Appliance(BaseModel):
+    id: str
+    name: str
+    appliance_type: Literal["washer", "dryer", "dishwasher"]
+    room_id: str
+    status: ApplianceStatus = "idle"
+    cycle_name: str | None = None
+    phase: str | None = None
+    phases: list[str] = Field(default_factory=list)
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    remaining_minutes: int = 0
+    door_open: bool = False
+    power_w: float = 0.0
+    completed_at: datetime | None = None
+
+
+# --- Internet, Network Monitoring & Host Status ---
+
+class ProbeTarget(BaseModel):
+    name: str
+    host: str
+    latency_ms: float | None = None
+    packet_loss_pct: float = 0.0
+    online: bool = True
+
+
+class NetworkStatus(BaseModel):
+    wan_online: bool = True
+    isp_name: str = "Home Fiber"
+    public_ip_masked: str = "•••.•••.42.18"
+    download_mbps: float = 0.0
+    upload_mbps: float = 0.0
+    latency_ms: float = 0.0
+    jitter_ms: float = 0.0
+    packet_loss_pct: float = 0.0
+    dns_blocked_pct: float | None = None
+    connected_clients: int = 0
+    uptime_pct_24h: float = 99.98
+    probes: list[ProbeTarget] = Field(default_factory=list)
+    latency_history: list[HistoryPoint] = Field(default_factory=list)
+    last_speedtest: datetime | None = None
+
+
+class HostHealth(BaseModel):
+    hostname: str = "home-mac-mini"
+    platform: str = "macOS (Dedicated Host)"
+    cpu_pct: float = 0.0
+    memory_pct: float = 0.0
+    disk_pct: float = 0.0
+    uptime_seconds: int = 0
+    ha_connected: bool = True
+    ha_mode: Literal["demo", "ha"] = "demo"
+    ha_latency_ms: float | None = None
+    mesh_vpn_status: Literal["connected", "local_only", "degraded"] = "connected"
+
+
+# --- General IoT Constellation & Watchdog ---
+
+class IoTDevice(BaseModel):
+    id: str
+    name: str
+    room_id: str
+    category: Literal["lock", "cover", "plug", "switch", "sensor", "presence"]
+    state: str
+    requires_confirm: bool = False
+    battery_pct: int | None = None
+    online: bool = True
+    power_w: float | None = None
+    last_seen: datetime
+
+
+class ActivityEvent(BaseModel):
+    id: str
+    timestamp: datetime
+    domain: Literal["security", "climate", "lights", "media", "appliances", "network", "devices", "system"]
+    severity: Literal["info", "warning", "critical"] = "info"
+    title: str
+    detail: str
+    actor: str = "dashboard"
+
+
+# --- Full Dashboard Snapshot ---
+
+class DashboardAlert(BaseModel):
+    id: str
+    severity: Literal["info", "warning", "critical"]
+    domain: str
+    title: str
+    message: str
+
+
+class DashboardSnapshot(BaseModel):
+    generated_at: datetime
+    mode: Literal["demo", "ha"]
+    home_name: str = "Cardoni Home"
+    rooms: list[RoomSummary] = Field(default_factory=list)
+    security: SecuritySystem
+    climate: ClimateState
+    lights: list[LightEntity] = Field(default_factory=list)
+    scenes: list[SceneEntity] = Field(default_factory=list)
+    media_players: list[MediaPlayer] = Field(default_factory=list)
+    appliances: list[Appliance] = Field(default_factory=list)
+    network: NetworkStatus
+    host: HostHealth
+    devices: list[IoTDevice] = Field(default_factory=list)
+    alerts: list[DashboardAlert] = Field(default_factory=list)
+    recent_events: list[ActivityEvent] = Field(default_factory=list)
+
+
+# --- Control Commands ---
+
+class AlarmCommand(BaseModel):
+    action: Literal["disarm", "arm_home", "arm_away"]
+    pin: str | None = None
+    confirmed: bool = False
+
+
+class ThermostatCommand(BaseModel):
+    target_temp_f: float | None = None
+    hvac_mode: HvacMode | None = None
+    preset_mode: Literal["home", "away", "sleep", "eco"] | None = None
+    fan_mode: Literal["auto", "on", "circulate"] | None = None
+
+
+class LightCommand(BaseModel):
+    is_on: bool | None = None
+    brightness_pct: int | None = Field(default=None, ge=0, le=100)
+    color_temp_k: int | None = Field(default=None, ge=2000, le=7000)
+
+
+class RoomLightsCommand(BaseModel):
+    is_on: bool
+    brightness_pct: int | None = Field(default=None, ge=0, le=100)
+
+
+class MediaCommand(BaseModel):
+    action: Literal["play", "pause", "toggle", "next", "previous", "set_volume", "mute", "unmute", "select_source"]
+    volume_pct: int | None = Field(default=None, ge=0, le=100)
+    source: str | None = None
+
+
+class MediaGroupCommand(BaseModel):
+    leader_id: str
+    member_ids: list[str]
+
+
+class DeviceCommand(BaseModel):
+    action: Literal["toggle", "turn_on", "turn_off", "lock", "unlock", "open", "close"]
+    pin: str | None = None
+    confirmed: bool = False
+
+
+class CommandResult(BaseModel):
+    ok: bool
+    message: str
+    entity_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
