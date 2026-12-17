@@ -1,0 +1,254 @@
+# Cardoni Home Dashboard — Home Assistant Entity Mapping Template
+#
+# Copy this file to `config/home.yaml` and set `HOME_CONFIG_PATH=config/home.yaml`
+# in your local `.env` file when running in `DASHBOARD_MODE=ha`.
+# Entity IDs below are examples; replace them with your actual Home Assistant entity IDs.
+
+home:
+  name: Cardoni Home
+  timezone: America/Los_Angeles
+
+# ---------------------------------------------------------------------------
+# Rooms & Floors
+# ---------------------------------------------------------------------------
+rooms:
+  - id: living_room
+    name: Living Room
+    floor: Main Floor
+    icon: sofa
+    occupancy_entity: binary_sensor.living_room_occupancy
+  - id: kitchen
+    name: Kitchen
+    floor: Main Floor
+    icon: utensils
+    occupancy_entity: binary_sensor.kitchen_occupancy
+  - id: primary_bedroom
+    name: Primary Bedroom
+    floor: Upstairs
+    icon: bed
+    occupancy_entity: binary_sensor.primary_bedroom_occupancy
+  - id: office
+    name: Home Office
+    floor: Upstairs
+    icon: laptop
+    occupancy_entity: binary_sensor.office_occupancy
+  - id: laundry
+    name: Laundry Room
+    floor: Main Floor
+    icon: shirt
+  - id: garage
+    name: Garage
+    floor: Main Floor
+    icon: car
+  - id: entryway
+    name: Front Entry
+    floor: Main Floor
+    icon: door-open
+
+# ---------------------------------------------------------------------------
+# Security: Ring Alarm (via ring-mqtt / Home Assistant Ring integration)
+# ---------------------------------------------------------------------------
+security:
+  alarm_entity_id: alarm_control_panel.ring_alarm
+  pin_required_for_disarm: true
+  sensors:
+    - entity_id: binary_sensor.front_door_contact
+      name: Front Door
+      room_id: entryway
+      sensor_type: contact
+      battery_entity: sensor.front_door_contact_battery
+    - entity_id: binary_sensor.back_patio_door_contact
+      name: Back Patio Door
+      room_id: living_room
+      sensor_type: contact
+      battery_entity: sensor.back_patio_door_contact_battery
+    - entity_id: binary_sensor.garage_interior_door_contact
+      name: Garage Interior Door
+      room_id: garage
+      sensor_type: contact
+      battery_entity: sensor.garage_interior_door_battery
+    - entity_id: binary_sensor.living_room_motion
+      name: Living Room Motion
+      room_id: living_room
+      sensor_type: motion
+      battery_entity: sensor.living_room_motion_battery
+  cameras:
+    - entity_id: camera.front_doorbell
+      name: Front Doorbell
+      room_id: entryway
+      motion_entity: binary_sensor.front_doorbell_motion
+      battery_entity: sensor.front_doorbell_battery
+    - entity_id: camera.driveway_floodlight
+      name: Driveway Floodlight
+      room_id: garage
+      motion_entity: binary_sensor.driveway_floodlight_motion
+
+# ---------------------------------------------------------------------------
+# Climate: Thermostats (Ecobee / Nest) & Room Sensors
+# ---------------------------------------------------------------------------
+climate:
+  outdoor_temp_entity: sensor.outdoor_temperature
+  outdoor_condition_entity: weather.home
+  thermostats:
+    - entity_id: climate.main_floor_thermostat
+      name: Main Floor Thermostat
+      room_id: living_room
+      humidity_entity: sensor.main_floor_thermostat_humidity
+    - entity_id: climate.upstairs_thermostat
+      name: Upstairs Thermostat
+      room_id: primary_bedroom
+      humidity_entity: sensor.upstairs_thermostat_humidity
+  room_sensors:
+    - id: sensor_living_room
+      room_id: living_room
+      room_name: Living Room
+      temperature_entity: sensor.living_room_temperature
+      humidity_entity: sensor.living_room_humidity
+    - id: sensor_primary_bedroom
+      room_id: primary_bedroom
+      room_name: Primary Bedroom
+      temperature_entity: sensor.primary_bedroom_temperature
+      humidity_entity: sensor.primary_bedroom_humidity
+    - id: sensor_office
+      room_id: office
+      room_name: Home Office
+      temperature_entity: sensor.office_temperature
+      humidity_entity: sensor.office_humidity
+
+# ---------------------------------------------------------------------------
+# Lights & Scenes
+# ---------------------------------------------------------------------------
+lights:
+  - entity_id: light.living_room_main
+    name: Living Room Ceiling
+    room_id: living_room
+  - entity_id: light.living_room_floor_lamp
+    name: Floor Lamp
+    room_id: living_room
+  - entity_id: light.kitchen_pendants
+    name: Kitchen Island Pendants
+    room_id: kitchen
+  - entity_id: light.kitchen_under_cabinet
+    name: Under-Cabinet Strip
+    room_id: kitchen
+  - entity_id: light.primary_bedroom_overhead
+    name: Primary Overhead
+    room_id: primary_bedroom
+  - entity_id: light.office_desk_lamp
+    name: Office Desk Lamp
+    room_id: office
+  - entity_id: light.front_porch
+    name: Front Porch
+    room_id: entryway
+
+scenes:
+  - entity_id: scene.good_morning
+    name: Good Morning
+    icon: sunrise
+    description: Bright warm light across main floor
+  - entity_id: scene.movie_night
+    name: Movie Night
+    icon: film
+    room_id: living_room
+    description: Dim living room lights to 15%
+  - entity_id: scene.goodnight
+    name: Goodnight
+    icon: moon
+    description: All interior lights off, porch at 25%
+  - entity_id: scene.away_mode
+    name: Away
+    icon: shield
+    description: All lights off and eco climate preset
+
+# ---------------------------------------------------------------------------
+# Multi-Room Speakers (Sonos / AirPlay / Music Assistant)
+# ---------------------------------------------------------------------------
+media_players:
+  - entity_id: media_player.living_room_sonos
+    name: Living Room Sonos
+    room_id: living_room
+    ecosystem: sonos
+    supports_grouping: true
+  - entity_id: media_player.kitchen_sonos
+    name: Kitchen Sonos
+    room_id: kitchen
+    ecosystem: sonos
+    supports_grouping: true
+  - entity_id: media_player.primary_bedroom_homepod
+    name: Bedroom HomePod
+    room_id: primary_bedroom
+    ecosystem: airplay
+    supports_grouping: true
+  - entity_id: media_player.office_speaker
+    name: Office Speaker
+    room_id: office
+    ecosystem: music_assistant
+    supports_grouping: true
+
+# ---------------------------------------------------------------------------
+# Smart Appliances: Washer & Dryer
+# Supports native LG ThinQ / SmartThings entities OR smart-plug power thresholds
+# ---------------------------------------------------------------------------
+appliances:
+  - id: washer
+    name: Washer
+    appliance_type: washer
+    room_id: laundry
+    # Native integration (LG ThinQ / SmartThings):
+    state_entity: sensor.washer_run_state
+    cycle_entity: sensor.washer_current_course
+    remaining_time_entity: sensor.washer_remaining_time
+    door_entity: binary_sensor.washer_door_lock
+    # Optional smart-plug fallback (used if native state_entity is unavailable):
+    power_entity: sensor.washer_plug_power
+    running_power_threshold_w: 15.0
+  - id: dryer
+    name: Dryer
+    appliance_type: dryer
+    room_id: laundry
+    state_entity: sensor.dryer_run_state
+    cycle_entity: sensor.dryer_current_course
+    remaining_time_entity: sensor.dryer_remaining_time
+    door_entity: binary_sensor.dryer_door
+    power_entity: sensor.dryer_plug_power
+    running_power_threshold_w: 20.0
+
+# ---------------------------------------------------------------------------
+# Network, Router & Speedtest Sensors
+# ---------------------------------------------------------------------------
+network:
+  isp_name: Home Fiber
+  public_ip_entity: sensor.router_wan_ip
+  download_mbps_entity: sensor.speedtest_download
+  upload_mbps_entity: sensor.speedtest_upload
+  ping_ms_entity: sensor.speedtest_ping
+  connected_clients_entity: sensor.router_connected_clients
+  dns_blocked_pct_entity: sensor.adguard_dns_queries_blocked_ratio
+
+# ---------------------------------------------------------------------------
+# Locks, Garage Covers & Smart Plugs
+# ---------------------------------------------------------------------------
+devices:
+  - entity_id: lock.front_door
+    name: Front Door Lock
+    room_id: entryway
+    category: lock
+    requires_confirm: true
+    battery_entity: sensor.front_door_lock_battery
+  - entity_id: cover.main_garage_door
+    name: Main Garage Door
+    room_id: garage
+    category: cover
+    requires_confirm: true
+  - entity_id: switch.espresso_machine_plug
+    name: Espresso Machine
+    room_id: kitchen
+    category: plug
+    requires_confirm: false
+    power_entity: sensor.espresso_machine_power
+  - entity_id: switch.office_monitor_plug
+    name: Office Monitors
+    room_id: office
+    category: plug
+    requires_confirm: false
+    power_entity: sensor.office_monitor_power
