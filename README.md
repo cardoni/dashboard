@@ -17,21 +17,28 @@ A bespoke, local-first home dashboard and IoT command center built for a dedicat
 
 ---
 
-## 60-Second Quick Start (Demo Mode)
+## Local Install & Quick Start (Demo Mode)
 
 Run the full dashboard locally with the built-in live Home Simulator (`DASHBOARD_MODE=demo`)—no Home Assistant instance required.
 
-**Prerequisites**: Python 3.11+ and Node.js 18+.
+### Prerequisites
+
+- **[`uv`](https://docs.astral.sh/uv/)** (recommended—installs locked dependencies from `uv.lock` and manages Python 3.11+ automatically) **or** **Python 3.11+** (`python3.13`, `python3.12`, or `python3.11`)
+- **Node.js 18+** and `npm`
+- **`make`** (optional; manual equivalents are listed under [Local Development, Testing & Linting](#local-development-testing--linting))
+
+### Install & Run
 
 ```bash
-make setup
-make build
-make run
+make setup   # creates .venv (via uv or Python 3.11+), installs frontend deps, copies .env.example -> .env
+make build   # type-checks and builds frontend/dist
+make run     # starts FastAPI + built SPA on http://127.0.0.1:8420
 ```
 
 Open **[http://127.0.0.1:8420](http://127.0.0.1:8420)** in your browser.
 
 - **Demo Security PIN**: `1234` (configured via `DEMO_PIN` in `.env` for demo mode only).
+- **Automatic config & local DB**: The backend automatically loads `.env` via `pydantic-settings` and initializes a local SQLite database at `data/dashboard.db` on startup.
 - All controls (lights, scenes, thermostat, Ring Alarm, speaker grouping, locks, and garage covers) are live and stream real-time updates over WebSocket.
 
 ---
@@ -88,9 +95,11 @@ The FastAPI backend serves both the built React SPA (`frontend/dist`) and the JS
 
 ---
 
-## Development, Testing & Linting
+## Local Development, Testing & Linting
 
-Run the backend and frontend dev servers in two terminals for live hot reload (Vite proxies `/api` and `/ws` to `127.0.0.1:8420`):
+### Hot-Reload Dev Servers
+
+Run the backend and frontend dev servers in two terminals for live hot reload. Vite serves the UI on `127.0.0.1:5173` and proxies `/api` and `/ws` to FastAPI on `127.0.0.1:8420`:
 
 ```bash
 # Terminal 1 — FastAPI with --reload on 127.0.0.1:8420
@@ -100,10 +109,31 @@ make dev-backend
 make dev-frontend
 ```
 
-Run tests, linters, and cleanup:
+Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)** in your browser while developing (use `http://127.0.0.1:8420` only when serving the production bundle built by `make build`).
+
+### Manual Setup (Without `make`)
+
+If you prefer running commands directly instead of using the `Makefile`:
 
 ```bash
-make test   # pytest (backend/tests) + vitest (frontend)
-make lint   # ruff check (backend) + tsc --noEmit (frontend)
+# Backend environment (with uv, recommended)
+uv sync --extra dev
+# Or with standard Python 3.11+ venv:
+# python3.12 -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install -e ".[dev]"
+
+# Frontend dependencies & local env file
+cd frontend && npm install && cd ..
+cp .env.example .env
+
+# Start dev servers (two terminals)
+.venv/bin/uvicorn backend.main:app --reload --host 127.0.0.1 --port 8420
+cd frontend && npm run dev
+```
+
+### Tests, Linters & Cleanup
+
+```bash
+make test   # .venv/bin/pytest (backend/tests) + cd frontend && npm run test (vitest)
+make lint   # .venv/bin/ruff check backend + cd frontend && npm run lint (tsc --noEmit)
 make clean  # remove build artifacts and caches (preserves .venv, .env, data/)
 ```
