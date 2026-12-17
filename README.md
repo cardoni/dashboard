@@ -1,0 +1,1 @@
+A bespoke home dashboard hosted on a dedicated Mac mini. It shows an overview of the home — temperatures, lights, and media — and lets me control devices from one interface, with Home Assistant as the device layer.
