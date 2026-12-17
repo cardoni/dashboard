@@ -1,6 +1,7 @@
 .PHONY: help setup dev-backend dev-frontend build run test lint clean
 
-PYTHON ?= python3
+PYTHON ?= $(shell for py in python3.13 python3.12 python3.11 python3; do command -v $$py >/dev/null 2>&1 && echo $$py && break; done)
+UV := $(shell command -v uv 2>/dev/null)
 VENV := .venv
 VENV_BIN := $(VENV)/bin
 DASHBOARD_HOST ?= 127.0.0.1
@@ -8,7 +9,7 @@ DASHBOARD_PORT ?= 8420
 
 help:
 	@echo "Cardoni Home Dashboard — Available targets:"
-	@echo "  make setup         Create .venv, install Python & frontend dependencies, seed .env"
+	@echo "  make setup         Create .venv (prefers uv, else Python 3.11+), install deps, seed .env"
 	@echo "  make dev-backend   Run FastAPI backend with hot reload on $(DASHBOARD_HOST):$(DASHBOARD_PORT)"
 	@echo "  make dev-frontend  Run Vite frontend dev server on 127.0.0.1:5173"
 	@echo "  make build         Type-check and build production frontend bundle (frontend/dist)"
@@ -18,11 +19,20 @@ help:
 	@echo "  make clean         Remove build artifacts and caches (preserves .venv, .env, data/)"
 
 setup:
-	@if [ ! -d "$(VENV)" ]; then \
-		$(PYTHON) -m venv $(VENV); \
+	@if [ -n "$(UV)" ]; then \
+		echo "Using uv to sync Python 3.11+ environment into $(VENV)..."; \
+		$(UV) sync --extra dev; \
+	else \
+		$(PYTHON) -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' || { \
+			echo "Error: Python 3.11+ is required (found $$($(PYTHON) --version 2>&1)). Install uv or Python 3.11+."; \
+			exit 1; \
+		}; \
+		if [ ! -d "$(VENV)" ]; then \
+			$(PYTHON) -m venv $(VENV); \
+		fi; \
+		$(VENV_BIN)/pip install --upgrade pip; \
+		$(VENV_BIN)/pip install -e ".[dev]"; \
 	fi
-	$(VENV_BIN)/pip install --upgrade pip
-	$(VENV_BIN)/pip install -e ".[dev]"
 	cd frontend && npm install
 	@if [ ! -f ".env" ] && [ -f ".env.example" ]; then \
 		cp .env.example .env; \
