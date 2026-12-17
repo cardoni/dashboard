@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -133,7 +133,12 @@ function demoArt(entity: RawEntity): string {
 </svg>`;
 }
 
-export async function startServer(env: AppEnv, options?: { clock?: boolean; root?: string }): Promise<RunningServer> {
+export interface DashboardServer {
+  server: Server;
+  close: () => Promise<void>;
+}
+
+export function createDashboardServer(env: AppEnv, options?: { clock?: boolean; root?: string }): DashboardServer {
   const root = options?.root ?? projectRoot();
   const config = loadConfigFile(resolveConfigPath(root, env.configPath));
   let home: RawHome = env.demo ? prepareDemo(loadDemoHome(root), new Date()) : { floors: [], areas: [], entities: [] };
@@ -336,6 +341,24 @@ export async function startServer(env: AppEnv, options?: { clock?: boolean; root
     });
   });
 
+  return {
+    server,
+    close: async () => {
+      if (clock) clearInterval(clock);
+      ha?.stop();
+      for (const socket of sockets) socket.close();
+      wss.close();
+      if (!server.listening) return;
+      await new Promise<void>((resolveClose, rejectClose) => {
+        server.close((error) => (error ? rejectClose(error) : resolveClose()));
+      });
+    },
+  };
+}
+
+export async function startServer(env: AppEnv, options?: { clock?: boolean; root?: string }): Promise<RunningServer> {
+  const { server, close } = createDashboardServer(env, options);
+
   await new Promise<void>((resolveListen, reject) => {
     server.once("error", reject);
     server.listen(env.port, env.listenHost, () => resolveListen());
@@ -347,15 +370,7 @@ export async function startServer(env: AppEnv, options?: { clock?: boolean; root
   return {
     url: `http://${host}:${port}`,
     port,
-    close: async () => {
-      if (clock) clearInterval(clock);
-      ha?.stop();
-      for (const socket of sockets) socket.close();
-      wss.close();
-      await new Promise<void>((resolveClose, rejectClose) => {
-        server.close((error) => (error ? rejectClose(error) : resolveClose()));
-      });
-    },
+    close,
   };
 }
 
@@ -365,9 +380,11 @@ function headerOk(req: IncomingMessage): boolean {
 
 function originOk(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
-  if (!origin || !req.headers.host) return !origin;
+  const rawHost = req.headers["x-forwarded-host"] ?? req.headers.host;
+  const host = Array.isArray(rawHost) ? rawHost[0] : rawHost;
+  if (!origin || !host) return !origin;
   try {
-    return new URL(origin).host === req.headers.host;
+    return new URL(origin).host === host;
   } catch {
     return false;
   }
