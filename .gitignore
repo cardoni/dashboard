@@ -16,6 +16,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+.vercel/
 config/home.yaml
 dashboard.yaml
 *.pem
