@@ -7,6 +7,7 @@ Defaults are intentionally safe: localhost-only binding and demo mode.
 from __future__ import annotations
 
 import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -41,7 +42,9 @@ class Settings(BaseSettings):
     ha_token: str = ""
 
     home_config_path: str = "config/home.example.yaml"
-    dashboard_db_path: str = "data/dashboard.db"
+    dashboard_db_path: str = (
+        "/tmp/dashboard.db" if os.environ.get("VERCEL") else "data/dashboard.db"
+    )
 
     security_pin_sha256: str = ""
     demo_pin: str = "1234"
@@ -58,6 +61,12 @@ class Settings(BaseSettings):
             cleaned = raw.strip().rstrip("/")
             if cleaned:
                 origins.append(cleaned)
+        for env_name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = os.environ.get(env_name, "").strip().rstrip("/")
+            if host:
+                origin = host if host.startswith(("http://", "https://")) else f"https://{host}"
+                if origin not in origins:
+                    origins.append(origin)
         return origins
 
     def probe_targets(self) -> list[tuple[str, int]]:

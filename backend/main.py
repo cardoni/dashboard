@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -473,7 +474,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         origin = websocket.headers.get("origin")
-        if not is_allowed_ws_origin(origin, active_settings.allowed_origins_list()):
+        allowed_origins = active_settings.allowed_origins_list()
+        if os.environ.get("VERCEL"):
+            host = (
+                websocket.headers.get("x-forwarded-host")
+                or websocket.headers.get("host")
+                or ""
+            ).strip()
+            if host:
+                allowed_origins = [*allowed_origins, f"https://{host}"]
+        if not is_allowed_ws_origin(origin, allowed_origins):
             await websocket.close(code=1008, reason="Origin not allowed")
             return
 
