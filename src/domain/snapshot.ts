@@ -1,6 +1,6 @@
-import { isHidden } from "./classify";
-import { domainOf } from "./features";
-import type { DashboardConfig, EntityView, HomeSnapshot, Mode, RawEntity, RawHome } from "./types";
+import { isHidden } from "./classify.js";
+import { domainOf } from "./features.js";
+import type { DashboardConfig, EntityView, HomeSnapshot, Mode, RawEntity, RawHome } from "./types.js";
 
 const ATTRIBUTE_KEYS = new Set([
   "brightness",

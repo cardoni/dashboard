@@ -1,5 +1,5 @@
-import { domainOf } from "./features";
-import type { Command, RawEntity, RawHome } from "./types";
+import { domainOf } from "./features.js";
+import type { Command, RawEntity, RawHome } from "./types.js";
 
 function clone(home: RawHome): RawHome {
   return structuredClone(home);

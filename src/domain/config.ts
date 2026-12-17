@@ -1,5 +1,5 @@
-import type { DashboardConfig, LaundryMachineConfig } from "./types";
-import { isEntityId } from "./features";
+import type { DashboardConfig, LaundryMachineConfig } from "./types.js";
+import { isEntityId } from "./features.js";
 
 export function emptyConfig(): DashboardConfig {
   return {

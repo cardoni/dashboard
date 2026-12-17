@@ -1,6 +1,6 @@
 import WebSocket from "ws";
-import { haWebsocketUrl } from "../domain/network";
-import type { Area, Floor, RawEntity, RawHome } from "../domain/types";
+import { haWebsocketUrl } from "../domain/network.js";
+import type { Area, Floor, RawEntity, RawHome } from "../domain/types.js";
 
 export interface HaState {
   entity_id: string;

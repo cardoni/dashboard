@@ -1,4 +1,4 @@
-import { createDashboardServer } from "../src/server/app";
+import { createDashboardServer } from "../src/server/app.js";
 
 const { server } = createDashboardServer(
   {

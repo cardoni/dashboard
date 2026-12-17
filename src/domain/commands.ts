@@ -1,4 +1,4 @@
-import { speedtestEntityIds } from "./config";
+import { speedtestEntityIds } from "./config.js";
 import {
   AlarmFeature,
   ClimateFeature,
@@ -10,8 +10,8 @@ import {
   hasFeature,
   isAreaId,
   isEntityId,
-} from "./features";
-import type { Command, DashboardConfig, HaCall, RawEntity, RawHome } from "./types";
+} from "./features.js";
+import type { Command, DashboardConfig, HaCall, RawEntity, RawHome } from "./types.js";
 
 type Parsed = { ok: true; command: Command } | { ok: false; error: string };
 

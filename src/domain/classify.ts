@@ -1,6 +1,6 @@
-import { referencedIds } from "./config";
-import { domainOf } from "./features";
-import type { DashboardConfig, RawEntity } from "./types";
+import { referencedIds } from "./config.js";
+import { domainOf } from "./features.js";
+import type { DashboardConfig, RawEntity } from "./types.js";
 
 const VISIBLE_DOMAINS = new Set([
   "light",
