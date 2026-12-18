@@ -259,6 +259,16 @@ def build_mapping(inventory: Record, *, allow_controls: bool = False) -> Record:
         ):
             if platform == "ring":
                 item["provider"] = "ring"
+                activity = _only(
+                    p
+                    for p in peers
+                    if p.startswith("sensor.")
+                    and registry[p].get("platform") == "ring"
+                    and registry[p].get("translation_key") == "last_activity"
+                    and device_class(p) == "timestamp"
+                )
+                if activity:
+                    item["activity_entity"] = activity
             for prefix in ("event.", "binary_sensor."):
                 motion = _only(
                     p for p in peers if p.startswith(prefix) and device_class(p) == "motion"

@@ -225,6 +225,11 @@ def _project_state(eid: str, raw: dict[str, Any]) -> dict[str, Any]:
     allowed = _ATTRIBUTES.get(eid.partition(".")[0], set())
     if allowed and isinstance(attrs, dict):
         projected["attributes"] = {k: attrs[k] for k in allowed if k in attrs}
+    if eid.startswith("sensor.") and isinstance(attrs, dict):
+        # Keep only a recognized event type, never arbitrary provider data.
+        category = attrs.get("category")
+        if category in ("motion", "ding", "on_demand"):
+            projected["activity_kind"] = category
     if eid.startswith("camera.") and isinstance(attrs, dict):
         # HA's Ring camera extracts a frame from the latest recording. Neither
         # the signed recording URL nor its identifier may enter our cache.
@@ -336,6 +341,11 @@ class HomeAssistantClient:
             for camera in security.get("cameras") or []
             if camera.get("motion_entity")
         }
+        self._activity_sources = {
+            camera["activity_entity"]: camera
+            for camera in security.get("cameras") or []
+            if camera.get("activity_entity")
+        }
         self._motion_times: dict[str, datetime] = {}
         self._camera_slots = asyncio.Semaphore(2)
         self._history: dict[str, list[HistoryPoint]] = {}
@@ -379,12 +389,13 @@ class HomeAssistantClient:
         detail: str,
         severity: str = "info",
         actor: str = "ha",
+        timestamp: datetime | None = None,
     ) -> None:
         self._events.insert(
             0,
             ActivityEvent(
                 id=f"ha_{uuid.uuid4().hex[:8]}",
-                timestamp=datetime.now(UTC),
+                timestamp=timestamp or datetime.now(UTC),
                 domain=domain,  # type: ignore[arg-type]
                 severity=severity,  # type: ignore[arg-type]
                 title=title,
@@ -497,6 +508,21 @@ class HomeAssistantClient:
         value = self._value(eid)
         if eid in self._motion_sources and self._remember_motion(eid):
             self._record_event("security", self._motion_sources[eid], "Motion detected.")
+        if eid in self._activity_sources and (timestamp := _parse_dt(value)):
+            camera = self._activity_sources[eid]
+            kind = self._states[eid].get("activity_kind")
+            if kind != "motion" or not self._push_available(camera.get("motion_entity")):
+                detail = {
+                    "motion": "Motion detected",
+                    "ding": "Doorbell rang",
+                    "on_demand": "Live view opened",
+                }.get(kind, "Camera activity")
+                self._record_event(
+                    "security",
+                    camera.get("name", "Camera"),
+                    f"{detail} · Ring history",
+                    timestamp=timestamp,
+                )
         if eid.startswith("alarm_control_panel.") and value in get_args(AlarmState):
             self._record_event(
                 "security",
@@ -633,6 +659,12 @@ class HomeAssistantClient:
         except (TimeoutError, httpx.HTTPError):
             return None
 
+    def _push_available(self, eid: str | None) -> bool | None:
+        if not eid:
+            return None
+        # An event entity has state unknown before the first event.
+        return self._connected and self._state_val(eid) not in (None, "unavailable")
+
     def _camera(self, cfg: dict[str, Any]) -> SecurityCamera:
         eid = cfg.get("entity_id", "")
         raw = self._states.get(eid) or {}
@@ -644,7 +676,17 @@ class HomeAssistantClient:
         motion = _parse_dt(self._value(motion_id)) or self._motion_times.get(motion_id)
         if self._binary(motion_id):
             motion = _parse_dt(self._states[motion_id].get("last_changed"))
+        activity_id = cfg.get("activity_entity")
+        activity = _parse_dt(self._value(activity_id))
+        kind = self._states[activity_id].get("activity_kind", "activity") if activity else None
+        if activity and kind == "motion" and (not motion or activity > motion):
+            motion = activity
+        if motion and (not activity or motion > activity):
+            activity, kind = motion, "motion"
         return SecurityCamera(
+            last_activity=activity,
+            activity_kind=kind,
+            motion_feed_available=self._push_available(motion_id),
             id=eid,
             name=cfg.get("name", eid),
             room_id=cfg.get("room_id", "entryway"),

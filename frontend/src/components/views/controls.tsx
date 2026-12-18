@@ -17,6 +17,18 @@ export function cameraName(camera: DashboardSnapshot["security"]["cameras"][numb
     : camera.name;
 }
 
+export function cameraActivity(camera: DashboardSnapshot["security"]["cameras"][number]) {
+  const date = when(camera.last_activity ?? camera.last_motion);
+  if (!date) return null;
+  const labels = {
+    motion: "Last motion",
+    ding: "Doorbell",
+    on_demand: "Live view opened",
+    activity: "Last activity",
+  };
+  return labels[camera.activity_kind ?? "motion"] + " · " + date;
+}
+
 export function roomName(snapshot: DashboardSnapshot, id: string) {
   return snapshot.rooms.find((room) => room.id === id)?.name ?? humanize(id);
 }

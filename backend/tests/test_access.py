@@ -198,6 +198,9 @@ async def test_slow_wall_display_does_not_hold_other_browsers():
 
     manager = ConnectionManager(Access(Settings(_env_file=None, dashboard_mode="demo")))
     slow, other = AsyncMock(), AsyncMock()
+    for client in (slow, other):
+        client.cookies = {}
+        client.scope = {"scheme": "ws"}
     release, received = asyncio.Event(), asyncio.Event()
 
     async def hold(_payload):

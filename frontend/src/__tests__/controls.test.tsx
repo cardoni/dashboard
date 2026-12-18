@@ -359,3 +359,16 @@ it("opens a selected camera without loading footage and searches all cameras on 
   expect(screen.queryByText("Lane 2")).toBeNull();
   expect(screen.queryByRole("img")).toBeNull();
 });
+it("labels delayed Ring history without implying on-demand activity was motion", () => {
+  const props = controls();
+  Object.assign(props.snapshot.security.cameras[0], {
+    last_activity: "2026-01-02T01:02:03Z",
+    activity_kind: "on_demand",
+    motion_feed_available: false,
+  });
+  props.snapshot.host.ha_connected = true;
+  render(<SecurityView {...props} />);
+  expect(screen.getByText(/Motion alerts are unavailable on 1 camera/)).toBeVisible();
+  expect(screen.getByText(/Live view opened/)).toBeVisible();
+  expect(screen.queryByText(/Last motion/)).toBeNull();
+});

@@ -3,6 +3,7 @@ import { Battery, Camera, EyeOff, RefreshCw, Shield, ShieldAlert, ShieldOff } fr
 import type { SecurityCamera, SecuritySensor } from "../../types/dashboard";
 import { GlassCard } from "../ui/GlassCard";
 import {
+  cameraActivity,
   cameraName,
   CommandButton,
   humanize,
@@ -274,6 +275,7 @@ export function SecurityView({ snapshot, actions, initialCameraId }: SecurityVie
           ),
       );
   const count = cameras.filter((camera) => camera.status !== "offline").length;
+  const delayed = cameras.filter((camera) => camera.motion_feed_available === false).length;
   return (
     <div className="detail">
       {snapshot.security.alarm_entity_id && <Alarm snapshot={snapshot} actions={actions} />}
@@ -286,6 +288,12 @@ export function SecurityView({ snapshot, actions, initialCameraId }: SecurityVie
             </span>
           )}
         </div>
+        {!!delayed && snapshot.host.ha_connected && (
+          <p className="detail-note" role="status">
+            Motion alerts are unavailable on {delayed} {delayed === 1 ? "camera" : "cameras"}. Activity from
+            Ring history may be delayed.
+          </p>
+        )}
         {!cameras.length && (
           <p className="detail-note">
             No cameras configured. Add the Ring integration in Home Assistant and map the camera entities.
@@ -350,9 +358,7 @@ export function SecurityView({ snapshot, actions, initialCameraId }: SecurityVie
                       Ring previews require a recording plan and an available recording.
                     </p>
                   )}
-                {camera.last_motion && (
-                  <p className="detail-note">Last motion · {when(camera.last_motion)}</p>
-                )}
+                {cameraActivity(camera) && <p className="detail-note">{cameraActivity(camera)}</p>}
                 {camera.last_event_summary && <p className="text-sm">{camera.last_event_summary}</p>}
               </section>
             </GlassCard>

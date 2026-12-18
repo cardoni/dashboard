@@ -53,6 +53,8 @@ def inventory() -> Record:
     add("camera.porch_live_view", "ring", "ring1", access_token=PRIVATE, entity_picture="/hidden")
     add("camera.porch_last_recording", "ring", "ring1")
     add("event.porch_motion", "ring", "ring1", device_class="motion")
+    add("sensor.porch_activity", "ring", "ring1", device_class="timestamp")
+    data["config/entity_registry/list"][-1]["translation_key"] = "last_activity"
     add("sensor.porch_battery", "ring", "ring1", device_class="battery")
     add("sensor.garage_battery", "ring", "ring2", device_class="battery")
     add("switch.porch_motion_detection", "ring", "ring1")
@@ -87,6 +89,7 @@ def test_room_and_device_links(inventory):
     (camera,) = config["security"]["cameras"]
     assert camera["provider"] == "ring"
     assert camera["motion_entity"] == "event.porch_motion"
+    assert camera["activity_entity"] == "sensor.porch_activity"
     assert camera["battery_entity"] == "sensor.porch_battery"
     assert config["devices"] == []
     assert "alarm_entity_id" not in config["security"]

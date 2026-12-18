@@ -81,6 +81,8 @@ security:
       name: Front Doorbell
       room_id: entryway
       motion_entity: binary_sensor.front_doorbell_motion
+      # The polled activity timestamp can also represent a doorbell or live view.
+      # activity_entity: sensor.front_doorbell_last_activity
       battery_entity: sensor.front_doorbell_battery
     - entity_id: camera.driveway_floodlight
       provider: ring

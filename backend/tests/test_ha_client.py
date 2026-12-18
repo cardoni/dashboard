@@ -552,6 +552,42 @@ class TestLiveControls:
         )
         assert live.snapshot().security.cameras[0].status == "offline"
 
+    async def test_polled_activity_is_not_a_push_event_or_always_motion(self, live):
+        camera = live._home_config["security"]["cameras"][0]
+        eid = "sensor.porch_last_activity"
+        camera.update(activity_entity=eid, motion_entity="event.porch_motion")
+        live._activity_sources[eid] = camera
+        live._mapped = mapped_ids(live._home_config)
+        live.states["event.porch_motion"] = {"state": "unavailable"}
+        timestamp = datetime.now(UTC) - timedelta(minutes=17)
+
+        async def update(category, at):
+            raw = {
+                "state": at.isoformat(),
+                "attributes": {"category": category, "other": SECRET_TOKEN},
+            }
+            await live._receive(
+                {"type": "event", "event": {"data": {"entity_id": eid, "new_state": raw}}}
+            )
+            return live.snapshot().security.cameras[0]
+
+        visible = await update("on_demand", timestamp)
+        assert visible.last_activity == timestamp and visible.last_motion is None
+        assert visible.motion_feed_available is False and visible.activity_kind == "on_demand"
+        assert live.snapshot().recent_events[0].timestamp == timestamp
+        next_at = timestamp + timedelta(minutes=1)
+        visible = await update("motion", next_at)
+        assert visible.last_motion == next_at and visible.activity_kind == "motion"
+        visible = await update(SECRET_TOKEN, next_at + timedelta(seconds=2))
+        assert visible.activity_kind == "activity" and visible.last_motion is None
+        assert SECRET_TOKEN not in repr(live.states[eid])
+        assert SECRET_TOKEN not in live.snapshot().model_dump_json()
+        live.states["event.porch_motion"] = {"state": "unknown"}
+        before = len(live.snapshot().recent_events)
+        visible = await update("motion", next_at + timedelta(seconds=5))
+        assert visible.motion_feed_available is True
+        assert len(live.snapshot().recent_events) == before
+
     async def test_ring_image_and_event_time(self, live):
         eid = "camera.front_doorbell"
         cfg = live._home_config["security"]["cameras"][0]

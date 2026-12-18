@@ -35,6 +35,9 @@ export interface SecuritySensor {
 }
 
 export interface SecurityCamera {
+  last_activity?: string | null;
+  activity_kind?: "motion" | "ding" | "on_demand" | "activity" | null;
+  motion_feed_available?: boolean | null;
   id: string;
   name: string;
   room_id: string;

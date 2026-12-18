@@ -51,6 +51,9 @@ class SecuritySensor(BaseModel):
 
 
 class SecurityCamera(BaseModel):
+    last_activity: datetime | None = None
+    activity_kind: Literal["motion", "ding", "on_demand", "activity"] | None = None
+    motion_feed_available: bool | None = None
     id: str
     name: str
     room_id: str

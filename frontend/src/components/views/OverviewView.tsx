@@ -25,7 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { NavSection, RoomSummary } from "../../types/dashboard";
-import { cameraName, CommandButton, useCommand, type ViewProps } from "./controls";
+import { cameraActivity, cameraName, CommandButton, useCommand, type ViewProps } from "./controls";
 import { StatusChips } from "../ui/StatusChips";
 import { Connections } from "../ui/Connections";
 import { Hillside } from "../ui/Hillside";
@@ -161,7 +161,9 @@ export function OverviewView(props: OverviewProps) {
       message: "Check the connection.",
     })),
   ].sort((a, b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
-  const sensors = home.security.cameras;
+  const sensors = [...home.security.cameras].sort(
+    (a, b) => Date.parse(b.last_activity ?? "1970-01-01") - Date.parse(a.last_activity ?? "1970-01-01"),
+  );
   return (
     <div className="overview">
       <div className="vista">
@@ -334,7 +336,7 @@ export function OverviewView(props: OverviewProps) {
                     <i data-status={c.status === "offline" ? "Hub offline" : "Live"} />
                     <span>
                       <strong>{cameraName(c)}</strong>
-                      <small>{c.status}</small>
+                      <small>{c.status === "offline" ? "Offline" : (cameraActivity(c) ?? c.status)}</small>
                     </span>
                     <ChevronRight size={16} />
                   </button>
