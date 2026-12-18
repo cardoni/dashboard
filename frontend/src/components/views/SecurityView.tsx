@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
-import { Battery, Camera, EyeOff, RefreshCw, Shield, ShieldAlert, ShieldOff } from "lucide-react";
+import {
+  Battery,
+  Camera,
+  ExternalLink,
+  EyeOff,
+  RefreshCw,
+  Shield,
+  ShieldAlert,
+  ShieldOff,
+} from "lucide-react";
 import type { SecurityCamera, SecuritySensor } from "../../types/dashboard";
+import { localHomeAssistant } from "../ui/Connections";
 import { GlassCard } from "../ui/GlassCard";
 import {
   cameraActivity,
@@ -86,6 +96,33 @@ function canPreview(camera: SecurityCamera) {
   return (
     camera.status !== "offline" &&
     camera.snapshot_url === `/api/cameras/${encodeURIComponent(camera.id)}/snapshot`
+  );
+}
+
+function LiveView({ camera, snapshot }: Pick<ViewProps, "snapshot"> & { camera: SecurityCamera }) {
+  const origin = localHomeAssistant(snapshot);
+  if (
+    !origin ||
+    camera.live_view_available !== true ||
+    camera.status === "offline" ||
+    camera.snapshot_source !== "ring_recording" ||
+    !/^camera\.[a-z0-9_]+$/.test(camera.id) ||
+    camera.id.endsWith("_last_recording")
+  )
+    return null;
+
+  const url = new URL(origin);
+  url.searchParams.set("more-info-entity-id", camera.id);
+  return (
+    <a
+      href={url.href}
+      className="detail-button"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Open Live View in Home Assistant for ${cameraName(camera)} (new tab)`}
+    >
+      Live View in Home Assistant <ExternalLink size={16} aria-hidden />
+    </a>
   );
 }
 
@@ -347,6 +384,7 @@ export function SecurityView({ snapshot, actions, initialCameraId }: SecurityVie
                   </div>
                   <BatteryLevel value={camera.battery_pct} />
                 </div>
+                <LiveView camera={camera} snapshot={snapshot} />
                 {snapshot.mode !== "demo" && canPreview(camera) && (
                   <CameraPreview key={camera.snapshot_source} camera={camera} />
                 )}

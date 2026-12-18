@@ -177,6 +177,8 @@ _ATTRIBUTES = {
         "current_humidity",
         "temperature",
         "temperature_unit",
+        "target_temp_step",
+        "supported_features",
         "target_temp_low",
         "target_temp_high",
         "min_temp",
@@ -330,6 +332,7 @@ class HomeAssistantClient:
     ) -> None:
         self._settings = settings
         self._ha_url = settings.ha_url.strip().rstrip("/")
+        self._ha_local = self._ha_url in {"http://127.0.0.1:8123", "http://localhost:8123"}
         self._ws_url = _to_ws_url(self._ha_url)
         self._token = settings.ha_token.strip()
         self._home_config: dict[str, Any] = settings.load_home_config()
@@ -362,6 +365,7 @@ class HomeAssistantClient:
         self._msg_id = 0
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._send_lock = asyncio.Lock()
+        self._group_lock = asyncio.Lock()
 
     def __repr__(self) -> str:
         return f"HomeAssistantClient(connected={self._connected})"
@@ -672,6 +676,15 @@ class HomeAssistantClient:
         online = self._connected and _valid_id(eid, "camera") and state not in (None, "", "off")
         ring = cfg.get("provider") == "ring" or raw.get("ring_camera") is True
         preview = online and (not ring or raw.get("recording_available") is True)
+        # Only a reviewed Ring Live View entity may launch HA's own player.
+        # A signed recording attribute alone never authorizes a link.
+        live_view = (
+            online
+            and self._ha_local
+            and cfg.get("provider") == "ring"
+            and cfg.get("live_view") is True
+            and not eid.endswith("_last_recording")
+        )
         motion_id = cfg.get("motion_entity")
         motion = _parse_dt(self._value(motion_id)) or self._motion_times.get(motion_id)
         if self._binary(motion_id):
@@ -694,6 +707,7 @@ class HomeAssistantClient:
             last_motion=motion,
             snapshot_source="ring_recording" if ring else "camera",
             snapshot_url=f"/api/cameras/{eid}/snapshot" if preview else None,
+            live_view_available=live_view,
             battery_pct=_to_int(self._state_val(cfg.get("battery_entity"))),
         )
 
@@ -867,21 +881,23 @@ class HomeAssistantClient:
         configs = (self._home_config.get("climate") or {}).get("thermostats") or []
         cfg = self._target(thermostat_id, "climate", configs)
         thermostat = self._thermostat(cfg) if cfg else None
-        if not thermostat:
+        if not thermostat or not thermostat.online:
             return _unavailable()
         changes: list[tuple[str, dict[str, Any]]] = []
-        attrs = self._state_attrs(thermostat_id)
-        for field, choice in (
-            ("hvac_mode", cmd.hvac_mode),
-            ("preset_mode", cmd.preset_mode),
-            ("fan_mode", cmd.fan_mode),
+        for field, choice, options in (
+            ("hvac_mode", cmd.hvac_mode, thermostat.hvac_modes),
+            ("preset_mode", cmd.preset_mode, thermostat.preset_modes),
+            ("fan_mode", cmd.fan_mode, thermostat.fan_modes),
         ):
             if choice is None:
                 continue
-            options = {v.lower(): v for v in _strings(attrs.get(field + "s"))}
-            if choice not in options:
-                return CommandResult(ok=False, message="Unsupported thermostat setting.")
-            changes.append(("set_" + field, {field: options[choice]}))
+            if choice not in (options or []):
+                # Older clients lower-cased fan/preset names. Preserve the provider's spelling.
+                matches = [v for v in options or [] if v.casefold() == choice.casefold()]
+                if len(matches) != 1:
+                    return CommandResult(ok=False, message="Unsupported thermostat setting.")
+                choice = matches[0]
+            changes.append(("set_" + field, {field: choice}))
 
         temp, low, high = cmd.target_temp_f, cmd.target_temp_low_f, cmd.target_temp_high_f
         targets: dict[str, float] = {}
@@ -905,8 +921,16 @@ class HomeAssistantClient:
                 thermostat.min_temp_f <= v <= thermostat.max_temp_f for v in targets.values()
             ):
                 return CommandResult(ok=False, message="Temperature outside thermostat limits.")
+            step = thermostat.target_temp_step_f
+            if step is not None:
+                for value in targets.values():
+                    offset = value - thermostat.min_temp_f
+                    if abs(offset - round(offset / step) * step) > 0.051:
+                        return CommandResult(ok=False, message=f"Use {step:g}°F temperature steps.")
             if self._celsius(thermostat_id):
                 targets = {key: round((v - 32) * 5 / 9, 1) for key, v in targets.items()}
+                if low is not None and targets["target_temp_low"] >= targets["target_temp_high"]:
+                    return CommandResult(ok=False, message="Choose a wider temperature range.")
             changes.append(("set_temperature", targets))
         if not changes:
             return CommandResult(ok=False, message="Choose a thermostat setting.")
@@ -1093,6 +1117,12 @@ class HomeAssistantClient:
         return await self.call_service("media_player", service, payload)
 
     async def set_group(self, leader_id: str, member_ids: list[str]) -> CommandResult:
+        if self._group_lock.locked():
+            return CommandResult(ok=False, message="A speaker group is already changing.")
+        async with self._group_lock:
+            return await self._apply_group(leader_id, member_ids)
+
+    async def _apply_group(self, leader_id: str, member_ids: list[str]) -> CommandResult:
         configs = self._home_config.get("media_players") or []
         desired = list(dict.fromkeys(mid for mid in member_ids if mid != leader_id))
         current = _strings(self._state_attrs(leader_id).get("group_members"))
@@ -1100,29 +1130,53 @@ class HomeAssistantClient:
         if len(current) > 1 and current[0] != leader_id:
             return CommandResult(ok=False, message="Edit this group from its leader.")
         members = {leader_id, *desired, *current}
-        group = []
+        systems = set()
         for eid in members:
             cfg = self._target(eid, "media_player", configs)
             if not cfg or not self._media(cfg).supports_grouping:
                 return CommandResult(ok=False, message="Speaker not found or grouping unavailable.")
-            if set(_strings(self._state_attrs(eid).get("group_members"))) - members:
+            peers = _strings(self._state_attrs(eid).get("group_members"))
+            if len(peers) > 1 and (peers[0] != leader_id or set(peers) != set(current)):
                 return CommandResult(
                     ok=False, message="Detach this speaker from its current group first."
                 )
-            group.append(cfg.get("ecosystem", "generic"))
-        if len(set(group)) > 1:
+            systems.add((cfg.get("ecosystem", "generic"), cfg.get("grouping_platform")))
+        if len(systems) > 1:
             return CommandResult(ok=False, message="Choose speakers from the same system.")
-        for eid in current:
-            if eid != leader_id and eid not in desired:
-                result = await self.call_service("media_player", "unjoin", {"entity_id": eid})
-                if not result.ok:
-                    return result
-        if not desired:
-            return CommandResult(ok=True, message="Speakers ungrouped.", entity_id=leader_id)
-        return await self.call_service(
-            "media_player",
-            "join",
-            {"entity_id": leader_id, "group_members": desired},
+        leaving = [eid for eid in current if eid != leader_id and eid not in desired]
+        joining = [eid for eid in desired if eid not in current]
+        if leaving:
+            result = await self.call_service("media_player", "unjoin", {"entity_id": leaving})
+            if not result.ok:
+                return result
+        if joining:
+            # A concurrent external group change can affect speakers outside this plan.
+            for eid in [leader_id, *joining]:
+                peers = _strings(self._state_attrs(eid).get("group_members"))
+                if not self._is_online(eid) or (
+                    len(peers) > 1
+                    and (eid != leader_id or peers[0] != leader_id or set(peers) - set(current))
+                ):
+                    return CommandResult(
+                        ok=False, message="Speaker group changed. Review it and try again."
+                    )
+            result = await self.call_service(
+                "media_player",
+                "join",
+                {"entity_id": leader_id, "group_members": joining},
+            )
+            if not result.ok:
+                if leaving:
+                    result.message = (
+                        "Some speakers may have left the group. Check playback before retrying."
+                    )
+                return result
+        return CommandResult(
+            ok=True,
+            message="Speaker group update accepted."
+            if leaving or joining
+            else "Group already set.",
+            entity_id=leader_id,
         )
 
     def _ready_for_start(self, cfg: dict[str, Any], states: dict[str, Any]) -> bool:
@@ -1219,6 +1273,10 @@ class HomeAssistantClient:
             return CommandResult(ok=False, message="Unsupported device action.")
         return await self.call_service(domain, service, {"entity_id": device_id})
 
+    @property
+    def speedtest_configured(self) -> bool:
+        return bool((self._home_config.get("network") or {}).get("download_mbps_entity"))
+
     def _speedtest_entity(self) -> str | None:
         eid = (self._home_config.get("network") or {}).get("download_mbps_entity")
         return eid if self._connected and _valid_id(eid, "sensor") and eid in self._states else None
@@ -1279,16 +1337,33 @@ class HomeAssistantClient:
 
     def _thermostat(self, cfg: dict[str, Any]) -> Thermostat | None:
         eid = cfg["entity_id"]
-        attrs = self._state_attrs(eid)
-        mode = self._state_val(eid)
-        current = self._fahrenheit(eid, attrs.get("current_temperature"))
-        if mode not in get_args(HvacMode) or current is None:
+        if not self._connected or not _valid_id(eid, "climate"):
             return None
+        mode = self._state_val(eid)
+        online = mode in get_args(HvacMode)
+        attrs = self._state_attrs(eid) if online else {}
+        # ClimateEntityFeature. Older sources may supply only values and option lists.
+        flags = _to_int(attrs.get("supported_features"))
+        single = flags is None or bool(flags & 1)
+        dual = flags is None or bool(flags & 2)
+        step = _to_float(attrs.get("target_temp_step"))
+        step_f = None
+        if step is not None and 0.1 <= step <= 10:
+            step_f = round(step * (1.8 if self._celsius(eid) else 1), 3)
+
+        def choices(key: str, feature: int) -> list[str]:
+            if flags is not None and not flags & feature:
+                return []
+            values = _strings(attrs.get(key))
+            return list(
+                dict.fromkeys(v for v in values if v.strip() and v.isprintable() and len(v) <= 64)
+            )
+
         action = attrs.get("hvac_action")
-        presets = {"home", "away", "sleep", "eco"}
-        fans = {"auto", "on", "circulate"}
-        preset = str(attrs.get("preset_mode")).lower()
-        fan = str(attrs.get("fan_mode")).lower()
+        presets = choices("preset_modes", 16)
+        fans = choices("fan_modes", 8)
+        preset = attrs.get("preset_mode")
+        fan = attrs.get("fan_mode")
         humidity = _to_float(
             self._state_val(cfg.get("humidity_entity")), _to_float(attrs.get("current_humidity"))
         )
@@ -1298,22 +1373,24 @@ class HomeAssistantClient:
             id=eid,
             name=cfg.get("name", eid),
             room_id=cfg.get("room_id", "unassigned"),
-            current_temp_f=current,
+            online=online,
+            current_temp_f=self._fahrenheit(eid, attrs.get("current_temperature")),
             humidity_pct=humidity,
-            target_temp_f=self._fahrenheit(eid, attrs.get("temperature")),
-            target_temp_low_f=self._fahrenheit(eid, attrs.get("target_temp_low")),
-            target_temp_high_f=self._fahrenheit(eid, attrs.get("target_temp_high")),
+            target_temp_step_f=step_f,
+            target_temp_f=self._fahrenheit(eid, attrs.get("temperature")) if single else None,
+            target_temp_low_f=self._fahrenheit(eid, attrs.get("target_temp_low")) if dual else None,
+            target_temp_high_f=self._fahrenheit(eid, attrs.get("target_temp_high"))
+            if dual
+            else None,
             min_temp_f=minimum if minimum is not None else 55,
             max_temp_f=maximum if maximum is not None else 85,
-            hvac_mode=mode,
+            hvac_mode=mode if online else None,
             hvac_action=action if action in get_args(HvacAction) else None,
             preset_mode=preset if preset in presets else None,
             fan_mode=fan if fan in fans else None,
             hvac_modes=[m for m in _strings(attrs.get("hvac_modes")) if m in get_args(HvacMode)],
-            preset_modes=[
-                m.lower() for m in _strings(attrs.get("preset_modes")) if m.lower() in presets
-            ],
-            fan_modes=[m.lower() for m in _strings(attrs.get("fan_modes")) if m.lower() in fans],
+            preset_modes=presets,
+            fan_modes=fans,
             history_24h=self._history_24h(eid),
         )
 
@@ -1371,7 +1448,29 @@ class HomeAssistantClient:
         attrs = self._state_attrs(eid)
         raw = self._state_val(eid)
         volume = _to_float(attrs.get("volume_level"))
-        members = [m for m in _strings(attrs.get("group_members")) if m in self._mapped]
+        members = _strings(attrs.get("group_members"))
+        ecosystem = cfg.get("ecosystem", "generic")
+        platform = cfg.get("grouping_platform")
+        # Never relabel a follower as leader when the real leader is outside
+        # this household's mapping. A partial group is read-only.
+        partial = False
+        if len(members) > 1:
+            players = {p["entity_id"]: p for p in self._home_config.get("media_players") or []}
+            partial = eid not in members or any(
+                mid not in players
+                or mid not in self._mapped
+                or not self._is_online(mid)
+                or players[mid].get("supports_grouping") is False
+                or players[mid].get("ecosystem", "generic") != ecosystem
+                or players[mid].get("grouping_platform") != platform
+                or not (
+                    (_to_int(self._state_attrs(mid).get("supported_features")) or 0)
+                    & MEDIA_GROUPING
+                )
+                for mid in members
+            )
+            if any(mid not in players or mid not in self._mapped for mid in members):
+                members = []
         features = _to_int(attrs.get("supported_features")) or 0
         online = self._connected and self._is_online(eid)
         actions = [a for a, flag in _MEDIA_FEATURES.items() if features & flag]
@@ -1404,9 +1503,13 @@ class HomeAssistantClient:
             group_leader_id=members[0] if len(members) > 1 else None,
             group_members=members if len(members) > 1 else [],
             supports_grouping=online
+            and not partial
+            and (ecosystem != "generic" or bool(platform))
             and bool(features & MEDIA_GROUPING)
             and cfg.get("supports_grouping", True),
-            ecosystem=cfg.get("ecosystem", "generic"),
+            grouping_platform=platform,
+            group_read_only=partial,
+            ecosystem=ecosystem,
         )
 
     def _button(self, cfg: dict[str, Any], action: str) -> str | None:
@@ -1523,7 +1626,6 @@ class HomeAssistantClient:
     def _network(self, probes: list[ProbeTarget], history: list[HistoryPoint]) -> NetworkStatus:
         cfg = self._home_config.get("network") or {}
         online = [p.latency_ms for p in probes if p.online and p.latency_ms is not None]
-        jitter = [abs(p.value - q.value) for p, q in zip(history, history[1:], strict=False)]
         raw_ip = self._value(cfg.get("public_ip_entity"))
         download = cfg.get("download_mbps_entity")
         return NetworkStatus(
@@ -1535,7 +1637,7 @@ class HomeAssistantClient:
             latency_ms=round(sum(online) / len(online), 1)
             if online
             else (None if probes else _to_float(self._value(cfg.get("ping_ms_entity")))),
-            jitter_ms=round(sum(jitter) / len(jitter), 1) if jitter else None,
+            jitter_ms=None,
             packet_loss_pct=round(sum(p.packet_loss_pct for p in probes) / len(probes), 1)
             if probes
             else None,
@@ -1835,7 +1937,7 @@ class HomeAssistantClient:
             media_players=media_players,
             appliances=appliances,
             network=network,
-            host=host,
+            host=host.model_copy(update={"ha_local": self._ha_local}),
             devices=devices,
             alerts=alerts,
             recent_events=self._events[:25],

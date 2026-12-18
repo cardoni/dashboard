@@ -13,8 +13,8 @@ export interface ThermostatCommandPayload {
   target_temp_low_f?: number;
   target_temp_high_f?: number;
   hvac_mode?: HvacMode;
-  preset_mode?: "home" | "away" | "sleep" | "eco";
-  fan_mode?: "auto" | "on" | "circulate";
+  preset_mode?: string;
+  fan_mode?: string;
 }
 
 export interface LightCommandPayload {
@@ -212,9 +212,10 @@ export const api = {
     return requestJson("/api/network/probe", { method: "POST" });
   },
 
-  runSpeedtest(): Promise<CommandResult> {
+  runSpeedtest(provider?: "macos" | "home_assistant"): Promise<CommandResult> {
     return requestJson<CommandResult>("/api/network/speedtest", {
       method: "POST",
+      body: provider ? JSON.stringify({ provider, confirmed: true }) : undefined,
     });
   },
 };
@@ -235,7 +236,7 @@ export interface DashboardActions {
     confirmed?: boolean,
   ) => Promise<CommandResult>;
   controlDevice: (deviceId: string, cmd: DeviceCommandPayload) => Promise<CommandResult>;
-  runSpeedtest: () => Promise<CommandResult>;
+  runSpeedtest: (provider?: "macos" | "home_assistant") => Promise<CommandResult>;
   probeNetwork?: () => Promise<CommandResult>;
   checkConnections?: () => Promise<Review>;
   importConnections?: typeof api.importConnections;
@@ -482,7 +483,7 @@ export function useDashboard(): UseDashboardReturn {
       },
       importConnections: (...args) => runAction(() => api.importConnections(...args)),
       probeNetwork: () => runAction(api.probeNetwork),
-      runSpeedtest: () => runAction(() => api.runSpeedtest()),
+      runSpeedtest: (provider) => runAction(() => api.runSpeedtest(provider)),
     }),
     [runAction, lock],
   );

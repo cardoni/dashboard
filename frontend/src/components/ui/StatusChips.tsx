@@ -13,7 +13,7 @@ export function StatusChips({ snapshot: home, onNavigate, alertCount }: Props) {
   const alarm = home.security.state;
   const temps = home.climate.room_sensors.length
     ? home.climate.room_sensors.map((t) => t.temperature_f)
-    : home.climate.thermostats.map((t) => t.current_temp_f);
+    : home.climate.thermostats.map((t) => t.current_temp_f).filter((t): t is number => t != null);
   const network = home.network;
   return (
     <nav aria-label="Quick home status" className="quick no-scrollbar">

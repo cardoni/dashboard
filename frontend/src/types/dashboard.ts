@@ -46,6 +46,7 @@ export interface SecurityCamera {
   last_event_summary: string | null;
   snapshot_source?: "camera" | "ring_recording";
   snapshot_url: string | null;
+  live_view_available?: boolean;
   battery_pct: number | null;
 }
 
@@ -70,8 +71,8 @@ export interface SecuritySystem {
   ring_summarizer_connected: boolean;
 }
 
-export type HvacMode = "off" | "heat" | "cool" | "heat_cool" | "auto" | "fan_only";
-export type HvacAction = "idle" | "heating" | "cooling" | "fan" | "off";
+export type HvacMode = "off" | "heat" | "cool" | "heat_cool" | "auto" | "fan_only" | "dry";
+export type HvacAction = "idle" | "heating" | "cooling" | "fan" | "off" | "drying" | "defrosting" | "preheating";
 
 export interface HistoryPoint {
   timestamp: string;
@@ -82,18 +83,20 @@ export interface Thermostat {
   id: string;
   name: string;
   room_id: string;
-  current_temp_f: number;
+  online?: boolean;
+  current_temp_f: number | null;
+  target_temp_step_f?: number | null;
   target_temp_f: number | null;
   target_temp_low_f: number | null;
   target_temp_high_f: number | null;
   humidity_pct: number | null;
-  hvac_mode: HvacMode;
+  hvac_mode: HvacMode | null;
   hvac_action: HvacAction | null;
   hvac_modes?: HvacMode[] | null;
-  preset_modes?: ("home" | "away" | "sleep" | "eco")[] | null;
-  fan_modes?: ("auto" | "on" | "circulate")[] | null;
-  preset_mode: "home" | "away" | "sleep" | "eco" | null;
-  fan_mode: "auto" | "on" | "circulate" | null;
+  preset_modes?: string[] | null;
+  fan_modes?: string[] | null;
+  preset_mode: string | null;
+  fan_mode: string | null;
   min_temp_f: number;
   max_temp_f: number;
   history_24h: HistoryPoint[];
@@ -161,6 +164,8 @@ export interface MediaPlayer {
   group_leader_id: string | null;
   group_members: string[];
   supports_grouping: boolean;
+  grouping_platform?: string | null;
+  group_read_only?: boolean;
   ecosystem: "sonos" | "airplay" | "music_assistant" | "chromecast" | "generic";
 }
 
@@ -204,11 +209,14 @@ export interface NetworkStatus {
   jitter_ms: number | null;
   packet_loss_pct: number | null;
   supports_speedtest?: boolean;
+  speedtest_provider?: "macos" | "home_assistant" | null;
   dns_blocked_pct: number | null;
   connected_clients: number | null;
   uptime_pct_24h: number | null;
   probes: ProbeTarget[];
   latency_history: HistoryPoint[];
+  jitter_history?: HistoryPoint[];
+  packet_loss_history?: HistoryPoint[];
   last_speedtest: string | null;
 }
 
@@ -218,11 +226,12 @@ export interface HostHealth {
   cpu_pct: number;
   memory_pct: number;
   disk_pct: number;
-  uptime_seconds: number;
+  uptime_seconds: number | null;
   ha_connected: boolean;
+  ha_local?: boolean;
   ha_mode: "demo" | "ha";
   ha_latency_ms: number | null;
-  mesh_vpn_status: "connected" | "local_only" | "degraded";
+  mesh_vpn_status: "connected" | "local_only" | "degraded" | null;
 }
 
 export interface IoTDevice {

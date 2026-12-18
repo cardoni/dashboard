@@ -63,7 +63,7 @@ export function KioskOverlay({ open, snapshot: home, connected, onExit, onNaviga
     weather?.room_sensors.length
       ? weather.room_sensors.map((s) => s.temperature_f)
       : (weather?.thermostats.map((t) => t.current_temp_f) ?? [])
-  ).filter(Number.isFinite);
+  ).filter((value): value is number => value != null && Number.isFinite(value));
   const cards: [NavSection, LucideIcon, string, string][] = [];
   if (home?.lights.length)
     cards.push([

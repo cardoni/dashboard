@@ -694,6 +694,55 @@ class TestLiveControls:
             assert not await live._get_bytes("still", {"image/png"}, 6)
             assert await live._get_bytes("still", {"image/jpeg"}, 6) == (b"12345", "image/jpeg")
 
+    async def test_climate_live_options_steps_and_absent_reading(self, live):
+        eid = "climate.main_floor_thermostat"
+        attrs = {
+            "temperature_unit": "°C",
+            "min_temp": 15,
+            "max_temp": 30,
+            "temperature": 20,
+            "target_temp_step": 0.5,
+            "hvac_action": "drying",
+            "hvac_modes": ["dry", "cool"],
+            "fan_modes": ["Auto", "High", "High", "\n", "x" * 65],
+            "preset_modes": ["Comfort", "Eco+"],
+            "fan_mode": "High",
+            "preset_mode": "Eco+",
+            "supported_features": 1 | 8 | 16,
+        }
+        await live._receive(
+            {
+                "type": "event",
+                "event": {
+                    "data": {"entity_id": eid, "new_state": {"state": "dry", "attributes": attrs}}
+                },
+            }
+        )
+        zone = live.snapshot().climate.thermostats[0]
+        assert zone.current_temp_f is None and zone.online and zone.hvac_action == "drying"
+        assert zone.hvac_mode == "dry" and zone.hvac_modes == ["dry", "cool"]
+        assert zone.fan_modes == ["Auto", "High"] and zone.preset_modes == ["Comfort", "Eco+"]
+        assert zone.target_temp_step_f == 0.9 and zone.target_temp_f == 68
+        assert not (await live.control_thermostat(eid, ThermostatCommand(target_temp_f=68.5))).ok
+        assert not (await live.control_thermostat(eid, ThermostatCommand(preset_mode="away"))).ok
+        live._send_ws_command.assert_not_awaited()
+        cmd = ThermostatCommand(target_temp_f=68.9, preset_mode="Eco+", fan_mode="high")
+        assert (await live.control_thermostat(eid, cmd)).ok
+        assert [req.args[0]["service_data"] for req in live._send_ws_command.await_args_list] == [
+            {"preset_mode": "Eco+"},
+            {"fan_mode": "High"},
+            {"temperature": 20.5},
+        ]
+        live.states[eid]["attributes"]["supported_features"] = 0
+        zone = live.snapshot().climate.thermostats[0]
+        assert zone.target_temp_f is None and not zone.fan_modes and not zone.preset_modes
+        assert not (await live.control_thermostat(eid, cmd)).ok
+        live.states[eid]["state"] = "unavailable"
+        zone = live.snapshot().climate.thermostats[0]
+        assert not zone.online and zone.hvac_mode is None and zone.hvac_modes == []
+        assert not (await live.control_thermostat(eid, ThermostatCommand(hvac_mode="cool"))).ok
+        assert live._send_ws_command.await_count == 3
+
     async def test_climate_units_range_history(self, live):
         eid = "climate.main_floor_thermostat"
         live._temperature_unit = "°C"
@@ -772,6 +821,54 @@ class TestLiveControls:
             download.return_value = (b"[]", "application/json")
             await live._refresh_history(ids)
             assert not live.snapshot().climate.room_sensors[0].history_24h
+
+    async def test_sonos_membership_deltas_and_partial_groups(self, live):
+        leader = "media_player.living_room_sonos"
+        follower = "media_player.kitchen_sonos"
+        new = "media_player.office_speaker"
+        for eid in (leader, follower, new):
+            live.states[eid]["attributes"]["supported_features"] = 524288
+        assert not (await live.set_group(leader, [new])).ok  # Different provider.
+        live._send_ws_command.assert_not_awaited()
+        office = next(
+            item for item in live._home_config["media_players"] if item["entity_id"] == new
+        )
+        office.update(ecosystem="sonos")
+        assert (await live.set_group(leader, [leader, new, new])).ok
+        leave, join = [req.args[0] for req in live._send_ws_command.await_args_list]
+        assert leave["service"] == "unjoin" and leave["target"] == {"entity_id": [follower]}
+        assert join["service"] == "join" and join["target"] == {"entity_id": leader}
+        assert join["service_data"] == {"group_members": [new]}
+
+        # A hidden coordinator may never be replaced by its first visible follower.
+        members = ["media_player.unlisted", leader, follower]
+        for eid in (leader, follower):
+            live.states[eid]["attributes"]["group_members"] = members
+        snap = live.snapshot()
+        assert members[0] not in snap.model_dump_json()
+        for player in snap.media_players[:2]:
+            assert player.group_read_only and not player.supports_grouping
+            assert player.group_leader_id is None and not player.group_members
+        assert not (await live.set_group(leader, [new])).ok
+        assert not (await live.set_group(new, [leader, follower])).ok
+        assert live._send_ws_command.await_count == 2
+
+    async def test_generic_players_require_matching_platform_and_live_features(self, live):
+        leader, member = live._home_config["media_players"][:2]
+        for cfg, platform in ((leader, "platform_a"), (member, "platform_b")):
+            cfg.update(ecosystem="generic", grouping_platform=platform)
+            cfg.pop("supports_grouping")
+            live.states[cfg["entity_id"]]["attributes"] = {"supported_features": 524288}
+        eid = leader["entity_id"]
+        mid = member["entity_id"]
+        assert not (await live.set_group(eid, [mid])).ok
+        member["grouping_platform"] = "platform_a"
+        live.states[mid]["attributes"]["supported_features"] = 4
+        assert not (await live.set_group(eid, [mid])).ok
+        live._send_ws_command.assert_not_awaited()
+        live.states[mid]["attributes"]["supported_features"] |= 524288
+        assert (await live.set_group(eid, [mid])).ok
+        live._send_ws_command.assert_awaited_once()
 
     async def test_media_devices_and_speedtest(self, live):
         leader = "media_player.living_room_sonos"

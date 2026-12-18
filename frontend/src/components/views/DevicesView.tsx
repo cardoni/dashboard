@@ -48,7 +48,8 @@ function inventory(home: DashboardSnapshot): Reading[] {
     items.push({ ...item, category: "appliances", state: item.powered_off ? "power_off" : item.status });
   for (const player of home.media_players) items.push({ ...player, category: "media" });
   for (const zone of home.climate.thermostats) {
-    items.push({ ...zone, category: "climate", state: `${zone.current_temp_f}°F` });
+    const state = zone.current_temp_f == null ? zone.hvac_mode ?? "unavailable" : `${zone.current_temp_f}°F`;
+    items.push({ ...zone, category: "climate", state });
   }
   for (const sensor of home.climate.room_sensors) {
     items.push({

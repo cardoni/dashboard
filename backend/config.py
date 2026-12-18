@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     ring_summarizer_token: str = Field(default="", repr=False)
 
     wan_probe_hosts: str = "1.1.1.1:443,8.8.8.8:443"
+    macos_speedtest: bool = True
 
     def allowed_origins_list(self) -> list[str]:
         """Return normalized list of allowed CORS/WebSocket origins."""

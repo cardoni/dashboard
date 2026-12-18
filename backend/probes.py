@@ -107,17 +107,27 @@ def collect_host_health(
     """Collect local host metrics on the private host."""
     hostname = socket.gethostname() or "home-host"
     plat = f"{platform.system()} {platform.release()} ({platform.machine()})".strip()
+    # A restricted Mac can deny the boot-time sysctl independently of the
+    # other health metrics. Keep device snapshots available in that case.
+    try:
+        uptime = max(0, int(time.time() - psutil.boot_time()))
+    except (OSError, psutil.Error):
+        uptime = None
+    try:
+        vpn = _detect_mesh_vpn_status()
+    except (OSError, psutil.Error):
+        vpn = None
     return HostHealth(
         hostname=hostname,
         platform=plat,
         cpu_pct=psutil.cpu_percent(),
         memory_pct=psutil.virtual_memory().percent,
         disk_pct=psutil.disk_usage("/").percent,
-        uptime_seconds=max(0, int(time.time() - psutil.boot_time())),
+        uptime_seconds=uptime,
         ha_connected=ha_connected,
         ha_mode=mode,
         ha_latency_ms=ha_latency_ms,
-        mesh_vpn_status=_detect_mesh_vpn_status(),
+        mesh_vpn_status=vpn,
     )
 
 

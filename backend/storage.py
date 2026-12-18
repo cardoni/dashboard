@@ -91,13 +91,16 @@ class TelemetryStore:
         ts: datetime | str | None = None,
     ) -> None:
         """Record a single time-series metric sample."""
+        self.record_sample({series: value}, ts)
+
+    def record_sample(self, values: dict[str, float], ts: datetime | str | None = None) -> None:
+        """Commit all measurements from one check with the same timestamp."""
         ts_iso = _to_iso_utc(ts)
-        with self._lock:
-            self._conn.execute(
+        with self._lock, self._conn:
+            self._conn.executemany(
                 "INSERT INTO metric_samples (series, ts, value) VALUES (?, ?, ?)",
-                (series, ts_iso, float(value)),
+                [(series, ts_iso, float(value)) for series, value in values.items()],
             )
-            self._conn.commit()
 
     def get_series(self, series: str, limit: int = 48) -> list[HistoryPoint]:
         """Return up to `limit` most recent samples for `series` in chronological order."""

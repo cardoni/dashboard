@@ -48,7 +48,9 @@ function Speaker({ player, snapshot, actions }: ViewProps & { player: MediaPlaye
         </div>
         {online && (
           <>
-            {leader && (
+            {player.group_read_only ? (
+              <p className="detail-note">This group includes unavailable or unmanaged speakers. Edit it in Home Assistant.</p>
+            ) : leader && (
               <p className="detail-note">
                 {leader.id === id
                   ? `Leading ${player.group_members.length} speakers`
@@ -166,7 +168,9 @@ function Speaker({ player, snapshot, actions }: ViewProps & { player: MediaPlaye
 
 function Groups({ snapshot, actions }: ViewProps) {
   const { busy, run } = useCommand();
-  const candidates = snapshot.media_players.filter((p) => p.online !== false && p.supports_grouping);
+  const candidates = snapshot.media_players.filter(
+    (p) => p.online !== false && p.supports_grouping && !p.group_read_only,
+  );
   const leaders = candidates.filter((p) => !p.group_leader_id || p.group_leader_id === p.id);
   const groups = leaders.filter((p) => p.group_members.length > 1);
   const [leaderId, setLeaderId] = useState<string | null>(null);
@@ -182,6 +186,7 @@ function Groups({ snapshot, actions }: ViewProps) {
     (p) =>
       p.id !== leader.id &&
       p.ecosystem === leader.ecosystem &&
+      (p.grouping_platform ?? null) === (leader.grouping_platform ?? null) &&
       (!p.group_leader_id || p.group_leader_id === leader.id),
   );
   const selected = draft && leaderId === leader.id ? draft : leader.group_members;
@@ -314,7 +319,10 @@ function Groups({ snapshot, actions }: ViewProps) {
 export function MediaView({ snapshot, actions }: ViewProps) {
   const players = snapshot.media_players;
   const playing = players.filter((p) => p.online !== false && p.state === "playing");
-  const grouped = players.filter((p) => p.online !== false && p.group_leader_id);
+  const grouped = players.filter((p) => p.online !== false && (p.group_leader_id || p.group_read_only));
+  const showCastHelp = snapshot.mode === "ha" && players.some(
+    (p) => p.online && p.ecosystem === "chromecast" && !p.supports_grouping,
+  );
   return (
     <div className="detail">
       {players.length ? (
@@ -323,6 +331,11 @@ export function MediaView({ snapshot, actions }: ViewProps) {
             {grouped.length ? `${grouped.length} grouped` : "No speaker groups"}
           </Summary>
           <Groups snapshot={snapshot} actions={actions} />
+          {showCastHelp && (
+            <p className="detail-note">
+              Create Cast speaker groups in Google Home. When Home Assistant discovers a group, add it as a player.
+            </p>
+          )}
           <div className="detail-grid">
             {players.map((player) => (
               <Speaker key={player.id} snapshot={snapshot} actions={actions} player={player} />

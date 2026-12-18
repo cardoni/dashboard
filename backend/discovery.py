@@ -259,6 +259,8 @@ def build_mapping(inventory: Record, *, allow_controls: bool = False) -> Record:
         ):
             if platform == "ring":
                 item["provider"] = "ring"
+                if row.get("translation_key") == "live_view":
+                    item["live_view"] = True
                 activity = _only(
                     p
                     for p in peers
@@ -290,14 +292,16 @@ def build_mapping(inventory: Record, *, allow_controls: bool = False) -> Record:
             climate["thermostats"].append(item)
         elif domain == "media_player":
             features = attributes(eid).get("supported_features", 0)
-            result["media_players"].append(
-                {
-                    **item,
-                    "ecosystem": _SPEAKERS.get(platform, "generic"),
-                    "supports_grouping": isinstance(features, int)
-                    and bool(features & MEDIA_GROUPING),
-                }
-            )
+            item["ecosystem"] = _SPEAKERS.get(platform, "generic")
+            # Capabilities may vanish in standby. Never persist a temporary
+            # absence as an explicit instruction to disable grouping.
+            if isinstance(features, int) and features & MEDIA_GROUPING:
+                item["supports_grouping"] = True
+            if item["ecosystem"] == "generic" and re.fullmatch(
+                r"[a-z][a-z0-9_]{0,63}", platform or ""
+            ):
+                item["grouping_platform"] = platform
+            result["media_players"].append(item)
         elif domain == "sensor" and (
             appliance := _appliance(eid, peers, allow_controls, registry, device)
         ):

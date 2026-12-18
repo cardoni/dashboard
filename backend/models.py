@@ -62,6 +62,7 @@ class SecurityCamera(BaseModel):
     last_event_summary: str | None = None
     snapshot_source: Literal["camera", "ring_recording"] = "camera"
     snapshot_url: str | None = None
+    live_view_available: bool = False
     battery_pct: int | None = None
 
 
@@ -88,8 +89,11 @@ class SecuritySystem(BaseModel):
 
 # --- Climate & Thermostat ---
 
-HvacMode = Literal["off", "heat", "cool", "heat_cool", "auto", "fan_only"]
-HvacAction = Literal["idle", "heating", "cooling", "fan", "off"]
+HvacMode = Literal["off", "heat", "cool", "heat_cool", "auto", "fan_only", "dry"]
+HvacAction = Literal[
+    "idle", "heating", "cooling", "fan", "off", "drying", "defrosting", "preheating"
+]
+ClimateChoice = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
 class HistoryPoint(BaseModel):
@@ -101,15 +105,17 @@ class Thermostat(BaseModel):
     id: str
     name: str
     room_id: str
-    current_temp_f: float
+    online: bool = True
+    current_temp_f: float | None
+    target_temp_step_f: float | None = None
     target_temp_f: float | None
     target_temp_low_f: float | None = None
     target_temp_high_f: float | None = None
     humidity_pct: float | None = None
-    hvac_mode: HvacMode = "heat_cool"
+    hvac_mode: HvacMode | None = "heat_cool"
     hvac_action: HvacAction | None = "idle"
-    preset_mode: Literal["home", "away", "sleep", "eco"] | None = "home"
-    fan_mode: Literal["auto", "on", "circulate"] | None = "auto"
+    preset_mode: str | None = "home"
+    fan_mode: str | None = "auto"
     hvac_modes: list[HvacMode] | None = None
     preset_modes: list[str] | None = None
     fan_modes: list[str] | None = None
@@ -195,6 +201,8 @@ class MediaPlayer(BaseModel):
     group_leader_id: str | None = None
     group_members: list[str] = Field(default_factory=list)
     supports_grouping: bool = True
+    grouping_platform: str | None = None
+    group_read_only: bool = False
     ecosystem: Literal["sonos", "airplay", "music_assistant", "chromecast", "generic"] = "sonos"
 
 
@@ -235,6 +243,9 @@ class ProbeTarget(BaseModel):
 
 
 class NetworkStatus(BaseModel):
+    speedtest_provider: Literal["home_assistant", "macos"] | None = None
+    jitter_history: list[HistoryPoint] = Field(default_factory=list)
+    packet_loss_history: list[HistoryPoint] = Field(default_factory=list)
     wan_online: bool | None = True
     supports_speedtest: bool = True
     isp_name: str = "Home Fiber"
@@ -258,11 +269,12 @@ class HostHealth(BaseModel):
     cpu_pct: float = 0.0
     memory_pct: float = 0.0
     disk_pct: float = 0.0
-    uptime_seconds: int = 0
+    uptime_seconds: int | None = 0
     ha_connected: bool = True
+    ha_local: bool = False
     ha_mode: Literal["demo", "ha"] = "demo"
     ha_latency_ms: float | None = None
-    mesh_vpn_status: Literal["connected", "local_only", "degraded"] = "connected"
+    mesh_vpn_status: Literal["connected", "local_only", "degraded"] | None = "connected"
 
 
 # --- General IoT Constellation & Watchdog ---
@@ -337,8 +349,8 @@ class ThermostatCommand(BaseModel):
     target_temp_low_f: float | None = Field(default=None, allow_inf_nan=False)
     target_temp_high_f: float | None = Field(default=None, allow_inf_nan=False)
     hvac_mode: HvacMode | None = None
-    preset_mode: Literal["home", "away", "sleep", "eco"] | None = None
-    fan_mode: Literal["auto", "on", "circulate"] | None = None
+    preset_mode: ClimateChoice | None = None
+    fan_mode: ClimateChoice | None = None
 
 
 class LightCommand(BaseModel):

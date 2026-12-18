@@ -635,8 +635,22 @@ class HomeSimulator:
                 ProbeTarget(name="Local Gateway", host="192.168.1.1", latency_ms=1.2, packet_loss_pct=0.0, online=True),
             ],
             latency_history=self._make_history(now, 8.5, 3.2, points=24, step_minutes=60, decimals=1),
+            jitter_history=self._make_history(now, 1.1, 0.5, points=24, step_minutes=60, decimals=1),
             last_speedtest=now - timedelta(hours=2, minutes=15),
         )
+        self.network.packet_loss_history = [
+            HistoryPoint(timestamp=point.timestamp, value=0) for point in self.network.latency_history
+        ]
+
+    def _sample_network(self, now: datetime) -> None:
+        for history, value in (
+            (self.network.latency_history, self.network.latency_ms),
+            (self.network.jitter_history, self.network.jitter_ms),
+            (self.network.packet_loss_history, self.network.packet_loss_pct),
+        ):
+            if value is not None:
+                history.append(HistoryPoint(timestamp=now, value=value))
+                del history[:-48]
 
     def _init_devices(self, now: datetime) -> None:
         self.devices: list[IoTDevice] = [
@@ -948,9 +962,7 @@ class HomeSimulator:
                 probe.latency_ms = round(max(0.6, probe.latency_ms + delta), 1)
 
         if self._tick_count % 10 == 0:
-            self.network.latency_history.append(HistoryPoint(timestamp=now, value=self.network.latency_ms))
-            if len(self.network.latency_history) > 48:
-                self.network.latency_history = self.network.latency_history[-48:]
+            self._sample_network(now)
 
         # 5. Update online IoT last_seen timestamps
         for dev in self.devices:
@@ -1369,7 +1381,7 @@ class HomeSimulator:
         self.network.latency_ms = round(self._rng.uniform(6.8, 10.2), 1)
         self.network.jitter_ms = round(self._rng.uniform(0.7, 1.8), 1)
         self.network.last_speedtest = now
-        self.network.latency_history.append(HistoryPoint(timestamp=now, value=self.network.latency_ms))
+        self._sample_network(now)
         self._record_event(
             "network",
             "WAN speedtest completed",

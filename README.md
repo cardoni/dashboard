@@ -30,11 +30,11 @@ Open [the dashboard](http://127.0.0.1:8420). The browser wizard asks you to auth
 | --- | --- |
 | Overview | Room and floor views, scene shortcuts, alerts, wall display, keyboard search, light and dark themes |
 | Lights | Hue fixtures, room and zone switching, dimming, RGB color, color temperature within reported limits, power where metered and scene activation |
-| Security | Alarm panel and sensors when available, on-demand private camera images, motion events and optional Ring summaries |
+| Security | Alarm panel and sensors when available, on-demand private camera images, Ring Live View links on this Mac, motion events and optional Ring summaries |
 | Laundry | Washer and dryer phase, time, progress, completion alerts and supported, explicitly mapped controls |
 | Climate | Thermostat targets, modes and presets, room readings, outdoor conditions and 24-hour recorder history |
-| Media | Transport, volume, mute, source selection and grouping on compatible players |
-| Network | TCP reachability and latency, sample-based uptime and loss, host metrics and optional Home Assistant speed test sensors |
+| Media | Sonos and Google Cast players, transport, volume, mute, source selection and grouping on compatible players |
+| Network | TCP latency, jitter and failure trends, sample-based uptime, host metrics and confirmed bandwidth tests through Home Assistant or macOS |
 | Devices | Locks, covers, switches, battery and availability warnings, activity and command history |
 
 Hue rooms and zones can overlap. The dashboard counts each mapped fixture once. Zone controls target only mapped member lights that are currently reachable. Home Assistant determines capabilities. Some providers use cloud services. Ring previews show a frame from the latest available recording through Home Assistant. Open Home Assistant for live video. Native LG Start is opt-in and requires a ready machine, Remote Start and PIN confirmation. The Ring camera integration alone does not provide Ring Alarm. See the [entity template](config/home.example.yaml) for optional mappings.

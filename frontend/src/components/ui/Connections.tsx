@@ -1,8 +1,24 @@
 import { useState } from "react";
-import { Camera, ChevronRight, Lightbulb, RefreshCw, WashingMachine } from "lucide-react";
+import { Camera, ChevronRight, Lightbulb, RefreshCw, Speaker, WashingMachine } from "lucide-react";
 import type { Review } from "../../api/client";
-import type { NavSection } from "../../types/dashboard";
+import type { DashboardSnapshot, NavSection } from "../../types/dashboard";
 import { CommandButton, type ViewProps } from "../views/controls";
+
+export function localHomeAssistant(snapshot: DashboardSnapshot, hostname = window.location.hostname) {
+  if (
+    import.meta.env.MODE === "showcase" ||
+    snapshot.mode !== "ha" ||
+    !snapshot.host.ha_connected ||
+    snapshot.host.ha_local !== true
+  )
+    return null;
+
+  // Cookies are scoped to a hostname across ports. Use a separate host for
+  // the local Home Assistant login, and never navigate to an upstream URL.
+  if (hostname === "127.0.0.1") return "http://localhost:8123";
+  if (hostname === "localhost") return "http://127.0.0.1:8123";
+  return null;
+}
 
 export function Connections({
   snapshot,
@@ -15,8 +31,10 @@ export function Connections({
   const lights = snapshot.lights.filter((l) => l.online !== false).length;
   const cameras = snapshot.security.cameras.length;
   const appliances = snapshot.appliances.length;
+  const players = snapshot.media_players;
+  const available = players.filter((item) => item.online !== false).length;
   const connected = snapshot.host.ha_connected;
-  const local = ["127.0.0.1", "localhost"].includes(location.hostname);
+  const local = localHomeAssistant(snapshot);
   const rows = [
     ["lights", "Lighting", Lightbulb, lights + " of " + snapshot.lights.length + " available"],
     ["security", "Cameras", Camera, cameras ? cameras + " mapped" : "Add Ring in Home Assistant"],
@@ -26,13 +44,19 @@ export function Connections({
       WashingMachine,
       appliances ? appliances + " mapped" : "Add LG ThinQ in Home Assistant",
     ],
+    [
+      "media",
+      "Media",
+      Speaker,
+      players.length ? available + " of " + players.length + " available" : "Add players in Home Assistant",
+    ],
   ] as const;
   return (
     <section aria-label="Home Assistant connections">
       <div className="block-head">
         <h2>Connections</h2>
         {local && (
-          <a href="http://127.0.0.1:8123/config/integrations" target="_blank" rel="noreferrer">
+          <a href={`${local}/config/integrations`} target="_blank" rel="noopener noreferrer">
             Home Assistant ↗
           </a>
         )}

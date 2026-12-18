@@ -97,6 +97,17 @@ def test_room_and_device_links(inventory):
         assert key not in repr(config)
 
 
+def test_offline_media_player_discovery_keeps_grouping_dynamic(inventory):
+    inventory["get_states"] = [{"entity_id": "media_player.speaker", "state": "unavailable"}]
+    inventory["config/entity_registry/list"] = [
+        {"entity_id": "media_player.speaker", "platform": "custom_audio", "unique_id": PRIVATE}
+    ]
+    (player,) = build_mapping(inventory)["media_players"]
+    assert "supports_grouping" not in player
+    assert player["grouping_platform"] == "custom_audio"
+    assert PRIVATE not in repr(player)
+
+
 def test_hue_rooms_and_zones_do_not_duplicate_fixtures(inventory):
     inventory["get_states"] = [
         {"entity_id": "light.desk"},

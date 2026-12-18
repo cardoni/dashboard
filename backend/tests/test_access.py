@@ -9,7 +9,7 @@ import yaml
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from backend import connections, setup_home
+from backend import connections, network_quality, setup_home
 from backend.config import Settings
 from backend.ha_client import HomeAssistantClient
 from backend.main import create_app
@@ -100,6 +100,56 @@ def test_rate_limit_and_redaction(private):
     for _ in range(6):
         assert private.post("/api/session", json={"password": "wrong"}).status_code == 401
     assert private.post("/api/session", json={"password": PASSWORD}).status_code == 429
+
+
+def test_mac_speedtest_consent_and_rate_limit(private, monkeypatch):
+    speedtest = AsyncMock(return_value={"mac_download_mbps": 450.55, "mac_upload_mbps": 126.3})
+    monkeypatch.setattr(network_quality, "measure", speedtest)
+    private.app.state.runtime.macos_test = True
+    url = "/api/network/speedtest"
+    body = {"provider": "macos", "confirmed": True}
+    assert private.post(url, json=body).status_code == 401
+    sign_in(private)
+    assert private.post(url).status_code == 403
+    assert private.post(url, json={**body, "confirmed": False}).status_code == 422
+    assert private.post(url, json={**body, "provider": "home_assistant"}).status_code == 403
+    assert private.get("/api/snapshot").json()["network"]["speedtest_provider"] == "macos"
+    speedtest.assert_not_awaited()
+    assert private.post(url, json=body).is_success
+    assert private.post(url, json=body).status_code == 429
+    speedtest.assert_awaited_once_with()
+    network = private.get("/api/snapshot").json()["network"]
+    assert network["download_mbps"] == 450.55 and network["upload_mbps"] == 126.3
+    assert network["last_speedtest"]
+
+
+def test_mac_speedtest_failure_does_not_disclose_output_or_replace_reading(private, monkeypatch):
+    monkeypatch.setattr(network_quality, "measure", AsyncMock(side_effect=ValueError("sensitive")))
+    runtime = private.app.state.runtime
+    runtime.macos_test = True
+    runtime.store.record_sample({"mac_download_mbps": 80, "mac_upload_mbps": 30})
+    sign_in(private)
+    response = private.post("/api/network/speedtest", json={"provider": "macos", "confirmed": True})
+    assert response.status_code == 502 and "sensitive" not in response.text
+    assert private.get("/api/snapshot").json()["network"]["download_mbps"] == 80
+
+
+def test_no_silent_fallback_from_home_assistant_speedtest(private, monkeypatch):
+    runtime = private.app.state.runtime
+    runtime.macos_test = True
+    runtime.ha_client._home_config["network"] = {"download_mbps_entity": "sensor.speedtest"}
+    speedtest = AsyncMock()
+    monkeypatch.setattr(network_quality, "measure", speedtest)
+    update = AsyncMock(return_value=CommandResult(ok=True, message="Updated"))
+    monkeypatch.setattr(runtime.ha_client, "run_speedtest", update)
+    sign_in(private)
+    url = "/api/network/speedtest"
+    assert not private.get("/api/snapshot").json()["network"]["supports_speedtest"]
+    assert private.post(url, json={"provider": "macos", "confirmed": True}).status_code == 409
+    assert private.post(url).status_code == 403
+    assert private.post(url, json={"provider": "home_assistant", "confirmed": True}).is_success
+    update.assert_awaited_once_with()
+    speedtest.assert_not_awaited()
 
 
 def test_sensitive_controls_guard_and_authenticated_camera(private):

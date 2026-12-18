@@ -53,6 +53,7 @@ function TemperatureControl({
   value,
   min,
   max,
+  step,
   disabled,
   submit,
 }: {
@@ -60,6 +61,7 @@ function TemperatureControl({
   value: number;
   min: number;
   max: number;
+  step?: number | null;
   disabled: boolean;
   submit: (value: number) => void;
 }) {
@@ -69,6 +71,9 @@ function TemperatureControl({
         {label} · {value}°F
       </p>
     );
+  const increment = step ?? 1;
+  const adjust = (delta: number) =>
+    submit(Number(Math.min(max, Math.max(min, value + delta)).toFixed(3)));
   return (
     <div className="flex items-center gap-2">
       <button
@@ -76,7 +81,7 @@ function TemperatureControl({
         className="detail-button"
         disabled={disabled || value <= min}
         aria-label={`Decrease ${label}`}
-        onClick={() => submit(Math.max(min, value - 1))}
+        onClick={() => adjust(-increment)}
       >
         <Minus size={17} aria-hidden />
       </button>
@@ -87,7 +92,7 @@ function TemperatureControl({
         label={label}
         disabled={disabled}
         unit="°F"
-        step={0.5}
+        step={step ?? 0.5}
         onCommit={submit}
         accent="amber"
       />
@@ -96,7 +101,7 @@ function TemperatureControl({
         className="detail-button"
         disabled={disabled || value >= max}
         aria-label={`Increase ${label}`}
-        onClick={() => submit(Math.min(max, value + 1))}
+        onClick={() => adjust(increment)}
       >
         <Plus size={17} aria-hidden />
       </button>
@@ -118,10 +123,13 @@ function Zone({ snapshot, actions, thermostat: zone }: ViewProps & { thermostat:
   const change = (command: ThermostatCommandPayload) => {
     void run(() => actions.controlThermostat(zone.id, command));
   };
-  const { target_temp_low_f: low, target_temp_high_f: high, target_temp_f: target } = zone;
+  const { target_temp_low_f: low, target_temp_high_f: high, target_temp_f: target, target_temp_step_f: step } = zone;
   const demo = snapshot.mode === "demo";
-  const disabled = busy || zone.hvac_mode === "off";
-  const action = zone.hvac_action ? humanize(zone.hvac_action) : humanize(zone.hvac_mode);
+  const offline = zone.online === false;
+  const disabled = busy || offline || zone.hvac_mode === "off";
+  const action = offline ? "Offline" : humanize(zone.hvac_action ?? zone.hvac_mode ?? "unknown");
+  const range = low != null && high != null && (target == null || (!demo && zone.hvac_mode === "heat_cool"));
+  const gap = step ?? 0.5;
   return (
     <GlassCard>
       <section className="space-y-5" aria-label={zone.name}>
@@ -133,16 +141,19 @@ function Zone({ snapshot, actions, thermostat: zone }: ViewProps & { thermostat:
             </p>
           </div>
           <div className="text-right">
-            <p className="text-3xl tracking-tight font-medium">{zone.current_temp_f}°F</p>
+            {zone.current_temp_f != null && (
+              <p className="text-3xl tracking-tight font-medium">{zone.current_temp_f}°F</p>
+            )}
             {zone.humidity_pct != null && <p className="detail-note">{zone.humidity_pct}% humidity</p>}
           </div>
         </div>
-        {target != null ? (
+        {target != null && !range ? (
           <TemperatureControl
             label="Target"
             value={target}
             min={zone.min_temp_f}
             max={zone.max_temp_f}
+            step={step}
             disabled={disabled}
             submit={(value) => change({ target_temp_f: value })}
           />
@@ -154,15 +165,17 @@ function Zone({ snapshot, actions, thermostat: zone }: ViewProps & { thermostat:
                 label="Heat to"
                 value={low}
                 min={zone.min_temp_f}
-                max={high - 0.5}
+                max={Number((high - gap).toFixed(3))}
+                step={step}
                 disabled={disabled}
                 submit={(value) => change({ target_temp_low_f: value, target_temp_high_f: high })}
               />
               <TemperatureControl
                 label="Cool to"
                 value={high}
-                min={low + 0.5}
+                min={Number((low + gap).toFixed(3))}
                 max={zone.max_temp_f}
+                step={step}
                 disabled={disabled}
                 submit={(value) => change({ target_temp_low_f: low, target_temp_high_f: value })}
               />
@@ -173,21 +186,21 @@ function Zone({ snapshot, actions, thermostat: zone }: ViewProps & { thermostat:
           label="Mode"
           selected={zone.hvac_mode}
           options={zone.hvac_modes ?? (demo ? modes : [])}
-          disabled={busy}
+          disabled={busy || offline}
           submit={(value) => change({ hvac_mode: value })}
         />
         <Choices
           label="Preset"
           selected={zone.preset_mode}
           options={zone.preset_modes ?? (demo ? presets : [])}
-          disabled={busy}
+          disabled={busy || offline}
           submit={(value) => change({ preset_mode: value })}
         />
         <Choices
           label="Fan"
           selected={zone.fan_mode}
           options={zone.fan_modes ?? (demo ? fans : [])}
-          disabled={busy}
+          disabled={busy || offline}
           submit={(value) => change({ fan_mode: value })}
         />
         <Trend points={zone.history_24h} />
@@ -200,9 +213,10 @@ export function ClimateView({ snapshot, actions }: ViewProps) {
   const { thermostats, room_sensors, outdoor_temp_f, outdoor_condition } = snapshot.climate;
   const temperatures = room_sensors.length
     ? room_sensors.map((s) => s.temperature_f)
-    : thermostats.map((t) => t.current_temp_f);
+    : thermostats.map((t) => t.current_temp_f).filter((t): t is number => t != null);
   const indoor = temperatures.length ? temperatures.reduce((a, b) => a + b, 0) / temperatures.length : null;
-  const target = thermostats[0]?.target_temp_f;
+  const reference = thermostats.find((t) => t.online !== false && t.target_temp_f != null);
+  const target = reference?.target_temp_f;
   const weather = [
     outdoor_temp_f != null && `${outdoor_temp_f}°F outside`,
     outdoor_condition && humanize(outdoor_condition),
@@ -237,7 +251,7 @@ export function ClimateView({ snapshot, actions }: ViewProps) {
             <h2>Rooms</h2>
             {target != null && (
               <span className="detail-note">
-                Compared with {thermostats[0].name} · {target}°F
+                Compared with {reference?.name} · {target}°F
               </span>
             )}
           </div>

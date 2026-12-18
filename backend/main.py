@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.access import Access
+from backend import network_quality
+from backend.access import Access, Attempts
 from backend.config import Settings, get_settings, is_secure_endpoint
 from backend.connections import SetupError, review
 from backend.ha_client import HomeAssistantClient
@@ -52,6 +53,11 @@ class Confirmation(BaseModel):
 
 class ImportCommand(Confirmation):
     revision: str
+
+
+class SpeedtestCommand(BaseModel):
+    provider: Literal["macos", "home_assistant"]
+    confirmed: Literal[True]
 
 
 class ApplianceActionCommand(Confirmation):
@@ -110,6 +116,10 @@ class DashboardRuntime:
         self.ws_manager = ConnectionManager(self.access)
         self._pending_snapshot = asyncio.Event()
         self._probe_lock = asyncio.Lock()
+        self.speedtests = Attempts(1, 300)
+        self.macos_test = (
+            self.access.live and settings.macos_speedtest and network_quality.available()
+        )
         self.mapping_lock = asyncio.Lock()
         self._ha_task: asyncio.Task[None] | None = None
         self._health = None
@@ -144,7 +154,11 @@ class DashboardRuntime:
                 latency_history=self.store.get_series("wan_latency_ms", limit=48),
             )
 
-            snapshot.network.uptime_pct_24h = self.store.wan_uptime()
+            network_quality.add_history(
+                snapshot.network,
+                self.store,
+                self.macos_test and not self.ha_client.speedtest_configured,
+            )
             snapshot.recent_events = sorted(
                 [*snapshot.recent_events, *self.store.list_events(25)],
                 key=lambda event: event.timestamp,
@@ -178,9 +192,13 @@ class DashboardRuntime:
             lats = [
                 p.latency_ms for p in self._live_probes if p.online and p.latency_ms is not None
             ]
+            readings = {"wan_online": float(bool(lats))}
+            if self._live_probes:
+                failed = sum(not probe.online for probe in self._live_probes)
+                readings["wan_probe_failures_pct"] = round(100 * failed / len(self._live_probes), 1)
             if lats:
-                self.store.record_metric("wan_latency_ms", round(sum(lats) / len(lats), 1))
-            self.store.record_metric("wan_online", int(bool(lats)))
+                readings["wan_latency_ms"] = round(sum(lats) / len(lats), 1)
+            self.store.record_sample(readings)
             await self.queue_snapshot()
 
     async def broadcast_snapshot(self) -> None:
@@ -583,10 +601,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return CommandResult(ok=True, message="Network checks updated.")
 
     @app.post("/api/network/speedtest", response_model=CommandResult)
-    async def run_speedtest() -> CommandResult:
+    async def run_speedtest(cmd: SpeedtestCommand | None = None) -> CommandResult:
         if runtime.ha_client is not None:
-            access.probes.charge()
-            result = await runtime.ha_client.run_speedtest()
+            if runtime.ha_client.speedtest_configured:
+                if not cmd:
+                    raise HTTPException(403, "Confirm the Home Assistant bandwidth test first.")
+                if cmd.provider != "home_assistant":
+                    raise HTTPException(409, "Speed test provider changed. Refresh the dashboard.")
+                runtime.speedtests.charge()
+                result = await runtime.ha_client.run_speedtest()
+            elif runtime.macos_test:
+                if not cmd or cmd.provider != "macos":
+                    raise HTTPException(403, "Confirm the Mac bandwidth test first.")
+                runtime.speedtests.charge()
+                try:
+                    values = await network_quality.measure()
+                except (OSError, TimeoutError, ValueError):
+                    raise HTTPException(502, "The Mac could not complete a speed test.") from None
+                runtime.store.record_sample(values)
+                result = CommandResult(ok=True, message="Mac speed test complete.")
+            else:
+                raise HTTPException(400, "No speed test provider configured.")
         else:
             result = runtime.simulator.run_speedtest()
             runtime.store.record_metric("wan_latency_ms", runtime.simulator.network.latency_ms)

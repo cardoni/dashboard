@@ -21,6 +21,14 @@ const iso = (time = Date.now()) => new Date(time).toISOString();
 const home: DashboardSnapshot = JSON.parse(JSON.stringify(seed), (_, value) =>
   typeof value === "string" && /^\d{4}-\d\d-\d\dT/.test(value) ? iso(Date.parse(value) + shift) : value,
 );
+home.network.jitter_history = home.network.latency_history.slice(1).map(({ timestamp, value }, index) => ({
+  timestamp,
+  value: Math.round(Math.abs(value - home.network.latency_history[index].value) * 10) / 10,
+}));
+home.network.packet_loss_history = home.network.latency_history.map(({ timestamp }) => ({
+  timestamp,
+  value: 0,
+}));
 
 function find<T extends { id: string }>(items: T[], id: string): T {
   const match = items.find((item) => item.id === id);
@@ -96,12 +104,18 @@ function climate(id: string, cmd: ThermostatCommandPayload) {
   if (cmd.fan_mode) zone.fan_mode = cmd.fan_mode;
   if (cmd.preset_mode) {
     zone.preset_mode = cmd.preset_mode;
-    zone.target_temp_f = { home: 70, sleep: 68, eco: 67, away: 65 }[cmd.preset_mode];
+    const targets = new Map([
+      ["home", 70],
+      ["sleep", 68],
+      ["eco", 67],
+      ["away", 65],
+    ]);
+    zone.target_temp_f = targets.get(cmd.preset_mode) ?? zone.target_temp_f;
   }
   if (cmd.target_temp_f != null) zone.target_temp_f = cmd.target_temp_f;
-  const mode = zone.hvac_mode;
+  const mode = zone.hvac_mode ?? "off";
   const target = zone.target_temp_f ?? 70;
-  const diff = target - zone.current_temp_f;
+  const diff = target - (zone.current_temp_f ?? target);
   const auto = mode === "heat_cool" || mode === "auto";
   zone.hvac_action =
     mode === "off"
@@ -251,8 +265,13 @@ function network(speedTest: boolean) {
   network.probes.forEach((probe, i) => {
     probe.latency_ms = sample(i === 2 ? 1 : 7);
   });
-  network.latency_history.push({ timestamp: iso(), value: network.latency_ms });
+  const timestamp = iso();
+  network.latency_history.push({ timestamp, value: network.latency_ms });
   network.latency_history.shift();
+  network.jitter_history?.push({ timestamp, value: network.jitter_ms });
+  network.jitter_history?.shift();
+  network.packet_loss_history?.push({ timestamp, value: network.packet_loss_pct ?? 0 });
+  network.packet_loss_history?.shift();
   if (speedTest) {
     network.download_mbps = sample(931);
     network.upload_mbps = sample(882);
@@ -271,7 +290,7 @@ function advance() {
   const elapsed = Math.floor((now - lastTick) / 1000);
   if (elapsed < 1) return;
   lastTick += elapsed * 1000;
-  home.host.uptime_seconds += elapsed;
+  if (home.host.uptime_seconds != null) home.host.uptime_seconds += elapsed;
   for (const player of home.media_players) {
     if (player.state !== "playing" || player.media_position_s == null) continue;
     player.media_position_s += elapsed;
