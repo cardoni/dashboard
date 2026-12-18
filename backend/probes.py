@@ -1,22 +1,22 @@
-"""Network latency probes, stdlib host health collector, and optional Ring Summarizer client."""
+"""Network latency probes, cross-platform host health collector, and optional Ring Summarizer client."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-import os
 import platform
-import shutil
 import socket
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
+import psutil
 
+from backend.config import is_secure_endpoint
 from backend.models import HostHealth, ProbeTarget, RingSummaryItem
 
 logger = logging.getLogger(__name__)
@@ -91,77 +91,11 @@ async def probe_wan_targets(
     return list(results)
 
 
-def _read_cpu_pct() -> float:
-    try:
-        load_1m = os.getloadavg()[0]
-        cpus = os.cpu_count() or 1
-        return round(min(100.0, max(0.0, (load_1m / cpus) * 100.0)), 1)
-    except (AttributeError, OSError):
-        return 0.0
-
-
-def _read_memory_pct() -> float:
-    meminfo_path = Path("/proc/meminfo")
-    if not meminfo_path.is_file():
-        return 0.0
-    try:
-        values: dict[str, int] = {}
-        for line in meminfo_path.read_text(encoding="utf-8").splitlines():
-            if ":" not in line:
-                continue
-            key, rest = line.split(":", 1)
-            parts = rest.strip().split()
-            if parts and parts[0].isdigit():
-                values[key.strip()] = int(parts[0])
-        total = values.get("MemTotal", 0)
-        if total <= 0:
-            return 0.0
-        available = values.get("MemAvailable")
-        if available is None:
-            available = (
-                values.get("MemFree", 0)
-                + values.get("Buffers", 0)
-                + values.get("Cached", 0)
-            )
-        used = max(0, total - available)
-        return round(min(100.0, (used / total) * 100.0), 1)
-    except OSError:
-        return 0.0
-
-
-def _read_disk_pct() -> float:
-    try:
-        usage = shutil.disk_usage("/")
-        if usage.total <= 0:
-            return 0.0
-        return round(min(100.0, (usage.used / usage.total) * 100.0), 1)
-    except OSError:
-        return 0.0
-
-
-def _read_uptime_seconds() -> int:
-    uptime_path = Path("/proc/uptime")
-    if uptime_path.is_file():
-        try:
-            first_token = uptime_path.read_text(encoding="utf-8").split()[0]
-            return max(0, int(float(first_token)))
-        except (OSError, ValueError, IndexError):
-            pass
-    return max(0, int(time.monotonic()))
-
-
 def _detect_mesh_vpn_status() -> Literal["connected", "local_only", "degraded"]:
-    net_dir = Path("/sys/class/net")
-    if net_dir.is_dir():
-        try:
-            ifaces = [p.name.lower() for p in net_dir.iterdir()]
-            if any(
-                name.startswith(("tailscale", "wg", "zt", "utun"))
-                for name in ifaces
-            ):
-                return "connected"
-        except OSError:
-            pass
+    # A macOS utun interface alone cannot identify a mesh VPN.
+    for name, stats in psutil.net_if_stats().items():
+        if name.lower().startswith(("tailscale", "wg", "zt")):
+            return "connected" if stats.isup else "degraded"
     return "local_only"
 
 
@@ -170,16 +104,16 @@ def collect_host_health(
     ha_connected: bool = True,
     ha_latency_ms: float | None = None,
 ) -> HostHealth:
-    """Collect local host metrics using Python stdlib only."""
+    """Collect local host metrics on the private host."""
     hostname = socket.gethostname() or "home-host"
     plat = f"{platform.system()} {platform.release()} ({platform.machine()})".strip()
     return HostHealth(
         hostname=hostname,
         platform=plat,
-        cpu_pct=_read_cpu_pct(),
-        memory_pct=_read_memory_pct(),
-        disk_pct=_read_disk_pct(),
-        uptime_seconds=_read_uptime_seconds(),
+        cpu_pct=psutil.cpu_percent(),
+        memory_pct=psutil.virtual_memory().percent,
+        disk_pct=psutil.disk_usage("/").percent,
+        uptime_seconds=max(0, int(time.time() - psutil.boot_time())),
         ha_connected=ha_connected,
         ha_mode=mode,
         ha_latency_ms=ha_latency_ms,
@@ -190,22 +124,33 @@ def collect_host_health(
 def _coerce_ring_item(raw: Any, index: int) -> RingSummaryItem | None:
     if not isinstance(raw, dict):
         return None
-    summary = str(raw.get("summary") or raw.get("text") or raw.get("message") or "").strip()
+    summary = str(
+        raw.get("summary")
+        or raw.get("description")
+        or raw.get("detection_type")
+        or raw.get("text")
+        or raw.get("message")
+        or ""
+    ).strip()
     if not summary:
         return None
 
     camera = str(raw.get("camera") or raw.get("camera_name") or raw.get("device") or "Ring Camera")
     item_id = str(raw.get("id") or f"ring-summary-{index}")
 
-    raw_ts = raw.get("timestamp") or raw.get("created_at") or raw.get("ts")
+    raw_ts = (
+        raw.get("timestamp") or raw.get("start_local") or raw.get("created_at") or raw.get("ts")
+    )
     timestamp: datetime
     if isinstance(raw_ts, str):
         try:
             timestamp = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
         except ValueError:
-            timestamp = datetime.now(UTC)
+            return None
     else:
-        timestamp = datetime.now(UTC)
+        return None
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
 
     raw_sev = str(raw.get("severity") or "info").lower()
     severity: Literal["info", "attention", "alert"]
@@ -235,36 +180,50 @@ async def fetch_ring_summaries(
     Returns `(connected, items)` and degrades cleanly when unconfigured or unreachable.
     """
     cleaned_url = url.strip()
-    if not cleaned_url:
+    if not is_secure_endpoint(cleaned_url):
         return False, []
 
     parsed = urlparse(cleaned_url)
-    if parsed.scheme not in ("http", "https"):
-        return False, []
 
     endpoint = cleaned_url.rstrip("/")
     if not parsed.path or parsed.path == "/":
-        endpoint = f"{endpoint}/api/summaries"
+        endpoint = f"{endpoint}/api/reports/{datetime.now().date().isoformat()}"
 
     headers: dict[str, str] = {"Accept": "application/json"}
     if token.strip():
         headers["Authorization"] = f"Bearer {token.strip()}"
 
+    content = bytearray()
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
-            resp = await client.get(endpoint, headers=headers)
-            resp.raise_for_status()
-            payload = resp.json()
-    except (httpx.HTTPError, ValueError, Exception) as exc:
-        logger.debug("Ring summarizer unavailable at %s: %s", endpoint, exc)
+        async with httpx.AsyncClient(timeout=timeout_s, trust_env=False) as client:
+            async with client.stream("GET", endpoint, headers=headers) as response:
+                response.raise_for_status()
+                size = 0
+                async for block in response.aiter_bytes():
+                    size += len(block)
+                    if size > 2_000_000:
+                        return False, []
+                    content.extend(block)
+                payload = json.loads(content)
+    except (httpx.HTTPError, ValueError, RecursionError):
+        logger.debug("Ring report unavailable")
         return False, []
 
     if isinstance(payload, list):
         raw_items = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("cameras"), list):
+        raw_items = [
+            entry
+            for camera in payload["cameras"]
+            if isinstance(camera, dict)
+            for entry in (camera.get("entries") or [])
+        ]
     elif isinstance(payload, dict):
-        raw_items = payload.get("items") or payload.get("summaries") or payload.get("events") or []
+        raw_items = payload.get("items", payload.get("summaries", payload.get("events")))
     else:
-        raw_items = []
+        return False, []
+    if not isinstance(raw_items, list):
+        return False, []
 
     items: list[RingSummaryItem] = []
     for idx, raw in enumerate(raw_items):
@@ -272,4 +231,4 @@ async def fetch_ring_summaries(
         if coerced is not None:
             items.append(coerced)
 
-    return True, items
+    return True, sorted(items, key=lambda item: item.timestamp, reverse=True)[:25]

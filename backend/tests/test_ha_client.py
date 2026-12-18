@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+import websockets
+from pydantic import ValidationError
 
 from backend.config import Settings
-from backend.ha_client import HomeAssistantClient
-from backend.models import ProbeTarget
+from backend.ha_client import HomeAssistantClient, mapped_ids
+from backend.models import (
+    LightCommand,
+    MediaCommand,
+    ProbeTarget,
+    RoomLightsCommand,
+    ThermostatCommand,
+)
 
 SECRET_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.SUPER_SECRET_HA_TOKEN_DO_NOT_LOG.sig123"
 
@@ -20,7 +31,7 @@ def _make_ha_client(token: str = SECRET_TOKEN) -> HomeAssistantClient:
     settings = Settings(
         _env_file=None,
         dashboard_mode="ha",
-        ha_url="http://homeassistant.local:8123",
+        ha_url="http://127.0.0.1:8123",
         ha_token=token,
         home_config_path="config/home.example.yaml",
     )
@@ -182,17 +193,23 @@ class TestHomeAssistantNormalization:
         # 1. Security
         assert snap.security.state == "armed_home"
         assert snap.security.changed_by == "Greg"
-        front_contact = next(s for s in snap.security.sensors if s.id == "binary_sensor.front_door_contact")
+        front_contact = next(
+            s for s in snap.security.sensors if s.id == "binary_sensor.front_door_contact"
+        )
         assert front_contact.state == "open"
         assert front_contact.battery_pct == 15
-        motion = next(s for s in snap.security.sensors if s.id == "binary_sensor.living_room_motion")
+        motion = next(
+            s for s in snap.security.sensors if s.id == "binary_sensor.living_room_motion"
+        )
         assert motion.state == "detected"
         doorbell = next(c for c in snap.security.cameras if c.id == "camera.front_doorbell")
         assert doorbell.status == "recording"
         assert doorbell.battery_pct == 88
 
         # 2. Climate
-        main_t = next(t for t in snap.climate.thermostats if t.id == "climate.main_floor_thermostat")
+        main_t = next(
+            t for t in snap.climate.thermostats if t.id == "climate.main_floor_thermostat"
+        )
         assert main_t.current_temp_f == 71.0
         assert main_t.target_temp_f == 70.0
         assert main_t.hvac_mode == "heat_cool"
@@ -285,12 +302,16 @@ class TestHaTokenNonLeakage:
         client = _make_ha_client()
         caplog.set_level(logging.DEBUG)
 
-        mock_request = httpx.Request("POST", "http://homeassistant.local:8123/api/services/light/turn_on")
+        mock_request = httpx.Request(
+            "POST", "http://homeassistant.local:8123/api/services/light/turn_on"
+        )
         mock_response = httpx.Response(401, request=mock_request)
 
         with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
             mock_post.return_value = mock_response
-            res = await client.call_service("light", "turn_on", {"entity_id": "light.living_room_main"})
+            res = await client.call_service(
+                "light", "turn_on", {"entity_id": "light.living_room_main"}
+            )
 
         assert res.ok is False
         assert SECRET_TOKEN not in res.message
@@ -315,3 +336,510 @@ class TestHaTokenNonLeakage:
 
         assert SECRET_TOKEN not in caplog.text
         assert "SUPER_SECRET" not in caplog.text
+
+
+class TestLiveControls:
+    @pytest.fixture
+    def live(self):
+        client = _make_ha_client()
+        client._connected = True
+        client._states = _mock_ha_states()
+        client._send_ws_command = AsyncMock(return_value={"success": True})
+        return client
+
+    def test_missing_states_never_claim_safe_or_idle(self):
+        snapshot = _make_ha_client().snapshot()
+        assert snapshot.security.state == "unavailable"
+        assert snapshot.security.last_changed is None
+        assert not snapshot.climate.thermostats and not snapshot.climate.room_sensors
+        assert all(lt.online is False for lt in snapshot.lights)
+        assert all(lt.online is False for lt in snapshot.scenes)
+        assert all(a.status == "unavailable" and a.door_open is None for a in snapshot.appliances)
+        assert snapshot.network.wan_online is None and snapshot.network.uptime_pct_24h is None
+        assert snapshot.network.download_mbps is None
+        assert all(not room.occupancy for room in snapshot.rooms)
+
+    def test_hue_minimum_brightness_is_distinct_from_off(self, live):
+        state = live.states["light.living_room_main"]
+        state["attributes"]["brightness"] = 1
+        lamp = live.snapshot().lights[0]
+        assert lamp.is_on and lamp.brightness_pct == 1
+        state["state"] = "off"
+        lamp = live.snapshot().lights[0]
+        assert not lamp.is_on and lamp.brightness_pct == 0
+
+    async def test_hue_power_kelvin_and_scope(self, live):
+        eid = "light.living_room_main"
+        live.states[eid]["attributes"].update(
+            supported_color_modes=["color_temp", "xy"],
+            min_color_temp_kelvin=1800,
+            max_color_temp_kelvin=5000,
+        )
+        live.states["light.extra"] = {"state": "on"}
+        lamp = live.snapshot().lights[0]
+        assert lamp.supports_color_temp and lamp.min_kelvin == 1800 and lamp.max_kelvin == 5000
+        assert not (await live.control_light("light.extra", LightCommand(is_on=False))).ok
+        assert not (await live.control_light(eid, LightCommand(color_temp_k=6000))).ok
+        assert not (
+            await live.control_light("light.kitchen_pendants", LightCommand(brightness_pct=75))
+        ).ok
+        assert not (await live.control_light(eid, LightCommand())).ok
+        live._send_ws_command.assert_not_awaited()
+        assert (
+            await live.control_light(eid, LightCommand(brightness_pct=25, color_temp_k=1850))
+        ).ok
+        req = live._send_ws_command.await_args.args[0]
+        assert req["service_data"] == {"color_temp_kelvin": 1850, "brightness_pct": 25}
+        assert req["target"] == {"entity_id": eid}
+        room = await live.control_room_lights("living_room", RoomLightsCommand(is_on=False))
+        assert room.ok and "Living Room" in room.message and "2 lights" in room.message
+        assert set(live._send_ws_command.await_args.args[0]["target"]["entity_id"]) == {
+            "light.living_room_main",
+            "light.living_room_floor_lamp",
+        }
+        live._home_config["lights"] = []
+        assert not (await live.all_lights_off()).ok
+        assert not (await live.activate_scene("scene.unlisted")).ok
+        live.states["scene.goodnight"] = {"state": "unknown"}
+        scene = await live.activate_scene("scene.goodnight")
+        assert scene.ok and "Goodnight" in scene.message
+
+    async def test_hue_groups_never_expand_commands_outside_the_fixture_list(self, live):
+        eid = "light.living_room_main"
+        old_group = "light.old_room"
+        zone = "light.downstairs"
+        unlisted = "light.not_authorized"
+        live._home_config["light_zones"] = [{"entity_id": zone, "name": "Downstairs"}]
+        live._home_config["lights"].append({"entity_id": old_group, "room_id": "living_room"})
+        live._mapped = mapped_ids(live._home_config)
+        for group in (zone, old_group):
+            live.states[group] = {
+                "state": "on",
+                "attributes": {"entity_id": [eid, unlisted, eid, old_group]},
+            }
+            assert not (await live.control_light(group, LightCommand(is_on=False))).ok
+            assert not (await live.call_service("light", "turn_off", {"entity_id": group})).ok
+        snap = live.snapshot()
+        assert old_group not in {lt.id for lt in snap.lights}
+        assert snap.light_zones[0].light_ids == [eid]
+        result = await live.control_room_lights("zone:" + zone, RoomLightsCommand(is_on=False))
+        assert result.ok and "Downstairs" in result.message
+        assert live._send_ws_command.await_args.args[0]["target"]["entity_id"] == [eid]
+        await live.all_lights_off()
+        targets = live._send_ws_command.await_args.args[0]["target"]["entity_id"]
+        assert len(targets) == len(set(targets)) and set(targets).isdisjoint(
+            {zone, old_group, unlisted}
+        )
+
+    async def test_hue_rgb_requires_color_capability_and_preserves_active_mode(self, live):
+        rgb = (255, 78, 91)
+        eid = "light.living_room_main"
+        attrs = live.states[eid]["attributes"]
+        attrs.update(
+            supported_color_modes=["xy", "color_temp"], color_mode="color_temp", rgb_color=list(rgb)
+        )
+        white = live.snapshot().lights[0]
+        assert white.supports_color and white.rgb_color is None and white.color_temp_k == 3000
+        attrs["color_mode"] = "xy"
+        color = live.snapshot().lights[0]
+        assert color.rgb_color == rgb and color.color_temp_k is None
+        assert not (
+            await live.control_light("light.kitchen_pendants", LightCommand(rgb_color=rgb))
+        ).ok
+        live._send_ws_command.assert_not_awaited()
+        result = await live.control_light(eid, LightCommand(rgb_color=rgb))
+        assert result.ok and "Living Room Ceiling" in result.message
+        assert live._send_ws_command.await_args.args[0]["service_data"] == {"rgb_color": list(rgb)}
+        with pytest.raises(ValidationError):
+            LightCommand(rgb_color=rgb, color_temp_k=3000)
+        for value in ([256, 0, 0], [1, 2], [True, 2, 3], [1, -2, 3]):
+            with pytest.raises(ValidationError):
+                LightCommand(rgb_color=value)
+
+    def test_outdoor_weather_uses_sensor_or_available_weather_attributes(self, live):
+        weather = live.states["weather.home"]
+        weather["attributes"] = {"temperature": 0, "temperature_unit": "°C"}
+        assert live.snapshot().climate.outdoor_temp_f == 61.5
+        live.states["sensor.outdoor_temperature"]["state"] = "unknown"
+        assert live.snapshot().climate.outdoor_temp_f == 32
+        weather["state"] = "unavailable"
+        assert live.snapshot().climate.outdoor_temp_f is None
+
+    async def test_lg_cycle_and_buttons(self, live):
+        cfg = live._home_config["appliances"][0]
+        cfg.update(
+            start_entity="button.washer_start",
+            pause_entity="button.washer_pause",
+            remote_start_entity="binary_sensor.washer_remote_start",
+        )
+        live._mapped = mapped_ids(live._home_config)
+        for key in ("start_entity", "pause_entity"):
+            live.states[cfg[key]] = {"state": "unknown"}
+        native = live.states[cfg["state_entity"]]
+        native["state"] = "rinsing"
+        live.states[cfg["remaining_time_entity"]]["state"] = (
+            datetime.now(UTC) + timedelta(minutes=35)
+        ).isoformat()
+        live.states[cfg["total_time_entity"]] = {
+            "state": "70",
+            "attributes": {"unit_of_measurement": "min"},
+        }
+        assert not (await live.control_appliance("washer", "pause")).ok
+        live.states[cfg["remote_start_entity"]] = {"state": "on"}
+        washer = live.snapshot().appliances[0]
+        assert washer.progress_pct == 50 and washer.remaining_minutes == 35
+        assert washer.phase == "Rinsing" and washer.supported_actions == ["pause"]
+        assert not (await live.control_appliance("washer", "start")).ok
+        assert (await live.control_appliance("washer", "pause")).ok
+        call = live._send_ws_command.await_args.args[0]
+        assert call["domain"] == "button" and call["service"] == "press"
+        assert call["target"] == {"entity_id": "button.washer_pause"}
+        native["state"] = "paused"
+        live.states[cfg["remote_start_entity"]] = {"state": "off"}
+        assert not (await live.control_appliance("washer", "resume")).ok
+        live.states[cfg["remote_start_entity"]] = {"state": "on"}
+        assert (await live.control_appliance("washer", "resume")).ok
+        cfg["door_entity"] = "binary_sensor.washer_door"
+        native["state"] = "standby"
+        assert not (await live.control_appliance("washer", "start")).ok
+        live.states[cfg["door_entity"]] = {"state": "on"}
+        assert not (await live.control_appliance("washer", "start")).ok
+        live.states[cfg["door_entity"]] = {"state": "off"}
+        assert (await live.control_appliance("washer", "start")).ok
+        assert live._send_ws_command.await_args.args[0]["target"] == {
+            "entity_id": "button.washer_start"
+        }
+        native.update(state="running_end", last_changed=datetime.now(UTC).isoformat())
+        assert live.snapshot().appliances[0].status == "done"
+        assert any(a.id == "alert_app_done_washer" for a in live.snapshot().alerts)
+        assert (await live.control_appliance("washer", "acknowledge")).ok
+        assert not any(a.id == "alert_app_done_washer" for a in live.snapshot().alerts)
+        assert not (await live.control_appliance("washer", "reset")).ok
+        assert live._send_ws_command.await_count == 3
+
+    async def test_appliance_power_fallback_cannot_start(self, live):
+        cfg = live._home_config["appliances"][1]
+        cfg.update(
+            start_entity="button.dryer_start",
+            remote_start_entity="binary_sensor.dryer_remote_start",
+        )
+        live.states[cfg["start_entity"]] = {"state": "unknown"}
+        live.states[cfg["remote_start_entity"]] = {"state": "on"}
+        live.states[cfg["power_entity"]] = {"state": "0"}
+        assert not (await live.control_appliance("dryer", "start")).ok
+
+    async def test_motion_clear_retains_detection_time_and_no_duplicate_events(self, live):
+        eid = "binary_sensor.front_doorbell_motion"
+        first = datetime.now(UTC)
+        for value, changed in (
+            ("on", first),
+            ("on", first),
+            ("off", first + timedelta(seconds=10)),
+        ):
+            state = {"state": value, "last_changed": changed.isoformat()}
+            await live._receive(
+                {"type": "event", "event": {"data": {"entity_id": eid, "new_state": state}}}
+            )
+        snapshot = live.snapshot()
+        assert snapshot.security.cameras[0].last_motion == first
+        assert len(snapshot.recent_events) == 1
+        assert snapshot.recent_events[0].detail == "Motion detected."
+        await live._receive(
+            {
+                "type": "event",
+                "event": {"data": {"entity_id": "camera.front_doorbell", "new_state": None}},
+            }
+        )
+        assert live.snapshot().security.cameras[0].status == "offline"
+
+    async def test_ring_image_and_event_time(self, live):
+        eid = "camera.front_doorbell"
+        cfg = live._home_config["security"]["cameras"][0]
+        cfg["provider"] = "ring"
+        cfg["motion_entity"] = "event.porch_motion"
+        timestamp = datetime.now(UTC)
+        live.states["event.porch_motion"] = {"state": timestamp.isoformat()}
+        await live._receive(
+            {
+                "type": "event",
+                "event": {
+                    "data": {
+                        "entity_id": eid,
+                        "new_state": {
+                            "state": "recording",
+                            "attributes": {
+                                "access_token": SECRET_TOKEN,
+                                "entity_picture": SECRET_TOKEN,
+                                "video_url": SECRET_TOKEN,
+                            },
+                        },
+                    }
+                },
+            }
+        )
+        assert SECRET_TOKEN not in repr(live.states[eid])
+        live.states["media_player.living_room_sonos"]["attributes"]["entity_picture"] = SECRET_TOKEN
+        snapshot = live.snapshot()
+        assert SECRET_TOKEN not in snapshot.model_dump_json()
+        camera = snapshot.security.cameras[0]
+        assert camera.last_motion == timestamp
+        assert camera.snapshot_source == "ring_recording"
+        assert camera.snapshot_url == "/api/cameras/camera.front_doorbell/snapshot"
+        with patch.object(live, "_get_bytes", new_callable=AsyncMock) as download:
+            live.states["camera.other"] = {"state": "recording"}
+            for unsafe in ("camera.other", "../../secret", eid + "?token=x"):
+                assert await live.camera_snapshot(unsafe) is None
+            download.assert_not_awaited()
+            download.return_value = (b"<html>", "image/jpeg")
+            assert await live.camera_snapshot(eid) is None
+            download.return_value = (b"\xff\xd8\xff\x00", "image/jpeg")
+            assert await live.camera_snapshot(eid) == download.return_value
+            assert download.await_args.args[0] == "camera_proxy/camera.front_doorbell"
+
+    async def test_camera_preview_tracks_availability(self, live):
+        cfg = live._home_config["security"]["cameras"][0]
+        eid = cfg["entity_id"]
+
+        async def update(state, **attrs):
+            raw = {"state": state, "attributes": attrs}
+            await live._receive(
+                {"type": "event", "event": {"data": {"entity_id": eid, "new_state": raw}}}
+            )
+            assert SECRET_TOKEN not in repr(live.states[eid])
+            return live.snapshot().security.cameras[0]
+
+        with patch.object(live, "_get_bytes", new_callable=AsyncMock) as download:
+            cfg["provider"] = "ring"
+            camera = await update("idle")
+            assert camera.status == "online" and camera.snapshot_url is None
+            assert camera.snapshot_source == "ring_recording"
+            assert await live.camera_snapshot(eid) is None
+
+            # Existing mappings can lack a provider. An ID alone cannot supply a frame.
+            del cfg["provider"]
+            camera = await update("idle", last_video_id=SECRET_TOKEN, video_url=None)
+            assert camera.snapshot_source == "ring_recording" and camera.snapshot_url is None
+            assert await live.camera_snapshot(eid) is None
+            camera = await update("off", last_video_id=SECRET_TOKEN, video_url=SECRET_TOKEN)
+            assert camera.status == "offline" and camera.snapshot_url is None
+            assert await live.camera_snapshot(eid) is None
+            camera = await update("off")
+            assert camera.status == "offline" and camera.snapshot_url is None
+            assert await live.camera_snapshot(eid) is None
+            download.assert_not_awaited()
+
+            camera = await update("idle")
+            assert camera.snapshot_source == "camera" and camera.snapshot_url
+            download.return_value = (b"\xff\xd8\xff\x00", "image/jpeg")
+            assert await live.camera_snapshot(eid) == download.return_value
+
+            async def switch_off(*args):
+                await update("off")
+                return download.return_value
+
+            download.side_effect = switch_off
+            assert await live.camera_snapshot(eid) is None
+
+    async def test_camera_transport_headers_redirects_and_bounds(self, live):
+        def handler(request):
+            assert request.headers["Authorization"] == f"Bearer {SECRET_TOKEN}"
+            if request.url.path.endswith("redirect"):
+                return httpx.Response(302, headers={"Location": "https://example.invalid"})
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"12345")
+
+        transport = httpx.MockTransport(handler)
+        make_client = httpx.AsyncClient
+        with patch(
+            "backend.ha_client.httpx.AsyncClient",
+            side_effect=lambda **kw: make_client(transport=transport, **kw),
+        ):
+            assert not await live._get_bytes("redirect", {"image/jpeg"}, 20)
+            assert not await live._get_bytes("still", {"image/jpeg"}, 4)
+            assert not await live._get_bytes("still", {"image/png"}, 6)
+            assert await live._get_bytes("still", {"image/jpeg"}, 6) == (b"12345", "image/jpeg")
+
+    async def test_climate_units_range_history(self, live):
+        eid = "climate.main_floor_thermostat"
+        live._temperature_unit = "°C"
+        attrs = live.states[eid]["attributes"]
+        attrs.update(
+            current_temperature=20,
+            temperature=None,
+            min_temp=15,
+            max_temp=25,
+            target_temp_low=18,
+            target_temp_high=21,
+            fan_modes=["Auto", "On"],
+        )
+        thermostat = live.snapshot().climate.thermostats[0]
+        assert thermostat.current_temp_f == 68 and thermostat.target_temp_f is None
+        assert thermostat.min_temp_f == 59 and thermostat.max_temp_f == 77
+        assert not (await live.control_thermostat(eid, ThermostatCommand(target_temp_f=75))).ok
+        assert not (await live.control_thermostat(eid, ThermostatCommand(target_temp_low_f=70))).ok
+        assert not (await live.control_thermostat(eid, ThermostatCommand(fan_mode="circulate"))).ok
+        assert (
+            await live.control_thermostat(
+                eid, ThermostatCommand(target_temp_low_f=68, target_temp_high_f=77)
+            )
+        ).ok
+        assert live._send_ws_command.await_args.args[0]["service_data"] == {
+            "target_temp_low": 20,
+            "target_temp_high": 25,
+        }
+        history = [
+            [
+                {
+                    "entity_id": eid,
+                    "last_changed": datetime.now(UTC).isoformat(),
+                    "attributes": {"current_temperature": 15},
+                }
+            ]
+        ]
+        with patch.object(live, "_get_bytes", new_callable=AsyncMock) as download:
+            download.return_value = (json.dumps(history).encode(), "application/json")
+            await live._refresh_history([eid])
+        assert live.snapshot().climate.thermostats[0].history_24h[0].value == 59
+
+    async def test_climate_history_expires_and_replaces_omitted_series(self, live):
+        thermostat = "climate.main_floor_thermostat"
+        sensor = "sensor.living_room_temperature"
+        ids = [thermostat, sensor]
+        stamp = datetime.now(UTC).isoformat()
+        history = [
+            [
+                {
+                    "entity_id": thermostat,
+                    "last_updated": stamp,
+                    "attributes": {"current_temperature": 71},
+                }
+            ],
+            [{"entity_id": sensor, "last_updated": stamp, "state": "72"}],
+        ]
+        with patch.object(live, "_get_bytes", new_callable=AsyncMock) as download:
+            download.return_value = (json.dumps(history).encode(), "application/json")
+            await live._refresh_history(ids)
+            climate = live.snapshot().climate
+            assert climate.thermostats[0].history_24h[0].value == 71
+            assert climate.room_sensors[0].history_24h[0].value == 72
+
+            # During a Recorder outage retain only points inside the rolling window.
+            live._history[sensor][0].timestamp -= timedelta(days=1)
+            download.return_value = None
+            await live._refresh_history(ids)
+            climate = live.snapshot().climate
+            assert climate.thermostats[0].history_24h and not climate.room_sensors[0].history_24h
+
+            download.return_value = (json.dumps(history[1:]).encode(), "application/json")
+            await live._refresh_history(ids)
+            climate = live.snapshot().climate
+            assert not climate.thermostats[0].history_24h and climate.room_sensors[0].history_24h
+            download.return_value = (b"[]", "application/json")
+            await live._refresh_history(ids)
+            assert not live.snapshot().climate.room_sensors[0].history_24h
+
+    async def test_media_devices_and_speedtest(self, live):
+        leader = "media_player.living_room_sonos"
+        member = "media_player.kitchen_sonos"
+        for eid in (leader, member):
+            live.states[eid]["attributes"]["supported_features"] = 524288 | 4 | 2048
+        assert not (await live.control_media(leader, MediaCommand(action="pause"))).ok
+        assert not (
+            await live.control_media(leader, MediaCommand(action="select_source", source="unknown"))
+        ).ok
+        assert not (await live.set_group(leader, ["media_player.unlisted"])).ok
+        assert not (await live.control_device("lock.front_door", "turn_off")).ok
+        assert not (await live.control_device("cover.main_garage_door", "toggle")).ok
+        assert not (await live.control_device("switch.espresso_machine_plug", "open")).ok
+        live._send_ws_command.assert_not_awaited()
+        assert (await live.set_group(leader, [member])).ok
+        assert (
+            await live.control_media(leader, MediaCommand(action="set_volume", volume_pct=0))
+        ).ok
+        assert (await live.control_device("cover.main_garage_door", "close")).ok
+        assert (await live.run_speedtest()).ok
+        call = live._send_ws_command.await_args.args[0]
+        assert call["domain"] == "homeassistant" and call["service"] == "update_entity"
+        assert call["target"] == {"entity_id": "sensor.speedtest_download"}
+
+    async def test_no_replay_or_error_leak(self, live):
+        live._send_ws_command.side_effect = TimeoutError()
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as post:
+            assert not (await live.control_device("switch.espresso_machine_plug", "toggle")).ok
+            post.assert_not_awaited()
+        live._send_ws_command.assert_awaited_once()
+        live._send_ws_command.side_effect = None
+        live._settings.ha_alarm_code = "098123"
+        live._send_ws_command.return_value = {
+            "success": False,
+            "error": {"message": SECRET_TOKEN + "098123"},
+        }
+        failed = await live.set_alarm("disarm")
+        assert (
+            not failed.ok and SECRET_TOKEN not in failed.message and "098123" not in failed.message
+        )
+        assert live._send_ws_command.await_args.args[0]["service_data"] == {"code": "098123"}
+
+
+async def test_ws_hydration_ack_removal_and_disconnect():
+    """Run the real HA transport against a throwaway localhost WebSocket peer."""
+    ready = asyncio.Event()
+    disconnected = asyncio.Event()
+    target = "light.living_room_main"
+    requests = []
+
+    async def handler(ws):
+        await ws.send(json.dumps({"type": "auth_required"}))
+        assert json.loads(await ws.recv()) == {"type": "auth", "access_token": SECRET_TOKEN}
+        await ws.send(json.dumps({"type": "auth_ok"}))
+        async for frame in ws:
+            msg = json.loads(frame)
+            kind = msg["type"]
+            requests.append(kind)
+            payload = {
+                "get_config": {"unit_system": {"temperature": "°F"}},
+                "get_states": [
+                    {"entity_id": target, "state": "off"},
+                    {"entity_id": "camera.secret", "state": "idle"},
+                ],
+            }.get(kind)
+            await ws.send(
+                json.dumps({"type": "result", "id": msg["id"], "success": True, "result": payload})
+            )
+            if kind == "call_service":
+                await ws.send(
+                    json.dumps(
+                        {
+                            "type": "event",
+                            "event": {"data": {"entity_id": target, "new_state": None}},
+                        }
+                    )
+                )
+                break
+
+    async def changed():
+        (ready if client.connected else disconnected).set()
+
+    async with websockets.serve(handler, "127.0.0.1", 0) as server:
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        client = HomeAssistantClient(
+            Settings(
+                _env_file=None,
+                ha_url=url,
+                ha_token=SECRET_TOKEN,
+                home_config_path="config/home.example.yaml",
+            ),
+            changed,
+        )
+        client._home_config["climate"] = {}
+        task = asyncio.create_task(client.run_forever())
+        try:
+            async with asyncio.timeout(4):
+                await ready.wait()
+                assert set(client.states) == {target}
+                assert (await client.control_light(target, LightCommand(is_on=True))).ok
+                await disconnected.wait()
+            assert not client.connected and not client.states
+            assert requests == ["get_config", "subscribe_events", "get_states", "call_service"]
+        finally:
+            await client.stop()
+            await task

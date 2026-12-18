@@ -46,28 +46,28 @@ DEMO_PLAYLIST: list[dict[str, Any]] = [
         "artist": "M83",
         "album": "Hurry Up, We're Dreaming",
         "duration_s": 244,
-        "artwork_url": "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=320&q=80",
+        "artwork_url": None,
     },
     {
         "title": "Golden Hour",
         "artist": "Khruangbin & Leon Bridges",
         "album": "Texas Sun",
         "duration_s": 252,
-        "artwork_url": "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=320&q=80",
+        "artwork_url": None,
     },
     {
         "title": "Sunset Lover",
         "artist": "Petit Biscuit",
         "album": "Presence",
         "duration_s": 238,
-        "artwork_url": "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&w=320&q=80",
+        "artwork_url": None,
     },
     {
         "title": "Electric Feel",
         "artist": "MGMT",
         "album": "Oracular Spectacular",
         "duration_s": 229,
-        "artwork_url": "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=320&q=80",
+        "artwork_url": None,
     },
 ]
 
@@ -357,6 +357,7 @@ class HomeSimulator:
         self.lights: list[LightEntity] = [
             LightEntity(
                 id="light_living_overhead",
+                supports_color=True,
                 name="Living Room Ceiling",
                 room_id="living_room",
                 is_on=True,
@@ -366,6 +367,7 @@ class HomeSimulator:
             ),
             LightEntity(
                 id="light_living_lamp",
+                supports_color=True,
                 name="Living Room Floor Lamp",
                 room_id="living_room",
                 is_on=True,
@@ -393,6 +395,7 @@ class HomeSimulator:
             ),
             LightEntity(
                 id="light_office_desk",
+                supports_color=True,
                 name="Office Desk Lamp",
                 room_id="home_office",
                 is_on=True,
@@ -539,7 +542,7 @@ class HomeSimulator:
                 media_title="Lo-Fi Focus Beats",
                 media_artist="Chillhop Radio",
                 media_album="Evening Study",
-                media_artwork_url="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?auto=format&fit=crop&w=320&q=80",
+                media_artwork_url=None,
                 media_duration_s=195,
                 media_position_s=54,
                 source="Apple Music",
@@ -1024,6 +1027,12 @@ class HomeSimulator:
         light = next((item for item in self.lights if item.id == light_id), None)
         if light is None:
             return CommandResult(ok=False, message=f"Light '{light_id}' not found")
+        if cmd.rgb_color is not None:
+            if not light.supports_color or cmd.color_temp_k is not None:
+                return CommandResult(ok=False, message="Choose a supported light color.")
+            light.rgb_color = cmd.rgb_color
+            light.color_temp_k = None
+            light.is_on = True
         if cmd.is_on is not None:
             light.is_on = cmd.is_on
         if cmd.brightness_pct is not None:
@@ -1031,6 +1040,7 @@ class HomeSimulator:
             if cmd.is_on is None:
                 light.is_on = cmd.brightness_pct > 0
         if cmd.color_temp_k is not None:
+            light.rgb_color = None
             light.color_temp_k = max(light.min_kelvin, min(light.max_kelvin, cmd.color_temp_k))
         self._recalc_light_power(light)
         state_str = f"on ({light.brightness_pct}%)" if light.is_on else "off"
@@ -1052,10 +1062,11 @@ class HomeSimulator:
                 lt.brightness_pct = cmd.brightness_pct
             self._recalc_light_power(lt)
         action_label = "turned on" if cmd.is_on else "turned off"
-        self._record_event("lights", f"Room lights {action_label}", f"{len(matched)} lights in {room_id} {action_label}.")
+        room_label = next((room["name"] for room in ROOM_DEFINITIONS if room["id"] == room_id), room_id)
+        self._record_event("lights", f"Room lights {action_label}", f"{len(matched)} lights in {room_label} {action_label}.")
         return CommandResult(
             ok=True,
-            message=f"Updated {len(matched)} lights in {room_id}",
+            message=f"{room_label} lights {action_label}",
             entity_id=room_id,
             details={"count": len(matched), "is_on": cmd.is_on},
         )
@@ -1075,26 +1086,31 @@ class HomeSimulator:
         if scene_id == "scene_movie_night":
             for lt in self.lights:
                 if lt.id == "light_living_lamp":
+                    lt.rgb_color = None
                     lt.is_on, lt.brightness_pct, lt.color_temp_k = True, 25, 2400
                 elif lt.id == "light_living_overhead":
+                    lt.rgb_color = None
                     lt.is_on, lt.brightness_pct, lt.color_temp_k = True, 12, 2400
                 else:
                     lt.is_on = False
         elif scene_id == "scene_morning_energize":
             for lt in self.lights:
                 if lt.room_id in ("living_room", "kitchen", "home_office", "entryway"):
+                    lt.rgb_color = None
                     lt.is_on, lt.brightness_pct, lt.color_temp_k = True, 92, 4800
                 else:
                     lt.is_on = False
         elif scene_id == "scene_dinner_party":
             for lt in self.lights:
                 if lt.room_id in ("living_room", "kitchen", "entryway"):
+                    lt.rgb_color = None
                     lt.is_on, lt.brightness_pct, lt.color_temp_k = True, 70, 2700
                 else:
                     lt.is_on = False
         elif scene_id == "scene_goodnight":
             for lt in self.lights:
                 if lt.id == "light_bedroom_nightstand":
+                    lt.rgb_color = None
                     lt.is_on, lt.brightness_pct, lt.color_temp_k = True, 18, 2200
                 else:
                     lt.is_on = False

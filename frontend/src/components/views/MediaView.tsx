@@ -1,838 +1,339 @@
-import React, { useEffect, useMemo, useState } from "react";
-import {
-  Check,
-  Crown,
-  Disc3,
-  Link2,
-  Music,
-  Pause,
-  Play,
-  Radio,
-  SkipBack,
-  SkipForward,
-  Speaker,
-  Unlink,
-  Volume2,
-  VolumeX,
-  Waves,
-} from "lucide-react";
-import type { DashboardActions } from "../../api/client";
-import type { DashboardSnapshot, MediaPlayer } from "../../types/dashboard";
+import { useState } from "react";
+import { AudioLines, Check, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import type { MediaCommandPayload } from "../../api/client";
+import type { MediaPlayer } from "../../types/dashboard";
 import { BubbleSlider } from "../ui/BubbleSlider";
 import { GlassCard } from "../ui/GlassCard";
+import { Empty, humanize, roomName, Summary, useCommand, type ViewProps } from "./controls";
 
-export interface MediaViewProps {
-  snapshot: DashboardSnapshot;
-  actions: DashboardActions;
+export type MediaViewProps = ViewProps;
+
+function time(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 }
 
-const ECOSYSTEM_LABELS: Record<MediaPlayer["ecosystem"], string> = {
-  sonos: "Sonos",
-  airplay: "AirPlay",
-  music_assistant: "Music Assistant",
-  chromecast: "Chromecast",
-  generic: "Audio",
-};
-
-const ECOSYSTEM_BADGE_STYLES: Record<MediaPlayer["ecosystem"], string> = {
-  sonos:
-    "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
-  airplay:
-    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/25",
-  music_assistant:
-    "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/25",
-  chromecast:
-    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25",
-  generic:
-    "bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/25",
-};
-
-const STATE_BADGE_STYLES: Record<MediaPlayer["state"], string> = {
-  playing:
-    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-  paused:
-    "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-  buffering:
-    "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
-  idle: "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-400/25",
-  off: "bg-slate-500/10 text-slate-500 dark:text-slate-500 border-slate-400/20",
-};
-
-const STATE_LABELS: Record<MediaPlayer["state"], string> = {
-  playing: "Playing",
-  paused: "Paused",
-  buffering: "Buffering",
-  idle: "Idle",
-  off: "Off",
-};
-
-function formatTime(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) {
-    return "0:00";
-  }
-  const total = Math.floor(seconds);
-  const mins = Math.floor(total / 60);
-  const secs = total % 60;
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
-}
-
-function formatRoomFallback(roomId: string): string {
-  return roomId
-    .split("_")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function isDownstairsFloor(floor: string | undefined): boolean {
-  if (!floor) return false;
-  const f = floor.toLowerCase();
+function Speaker({ player, snapshot, actions }: ViewProps & { player: MediaPlayer }) {
+  const { busy, run } = useCommand();
+  const {
+    id,
+    name,
+    state,
+    is_muted,
+    source,
+    volume_pct,
+    media_duration_s: duration,
+    media_position_s: position,
+  } = player;
+  const online = player.online !== false;
+  const permits = (action: MediaCommandPayload["action"]) =>
+    online && (snapshot.mode === "demo" || player.supported_actions?.includes(action));
+  const control = (command: MediaCommandPayload) => void run(() => actions.controlMedia(id, command));
+  const playback = state === "playing" ? "pause" : "play";
+  const mute = is_muted ? "unmute" : "mute";
+  const leader = snapshot.media_players.find((p) => p.id === player.group_leader_id);
+  const system = player.ecosystem === "airplay" ? "AirPlay" : humanize(player.ecosystem);
   return (
-    f.includes("main") ||
-    f.includes("downstairs") ||
-    f.includes("first") ||
-    f.includes("1st") ||
-    f.includes("ground")
-  );
-}
-
-export const MediaView: React.FC<MediaViewProps> = ({ snapshot, actions }) => {
-  const players = snapshot.media_players;
-
-  const roomMap = useMemo(() => {
-    const map = new Map<string, { name: string; floor: string }>();
-    for (const room of snapshot.rooms) {
-      map.set(room.id, { name: room.name, floor: room.floor });
-    }
-    return map;
-  }, [snapshot.rooms]);
-
-  const playerMap = useMemo(() => {
-    const map = new Map<string, MediaPlayer>();
-    for (const player of players) {
-      map.set(player.id, player);
-    }
-    return map;
-  }, [players]);
-
-  const groupablePlayers = useMemo(
-    () => players.filter((p) => p.supports_grouping),
-    [players]
-  );
-
-  // Derive active synchronized groups from current snapshot
-  const activeGroups = useMemo(() => {
-    const groups: Array<{ leader: MediaPlayer; members: MediaPlayer[] }> = [];
-    const seenLeaders = new Set<string>();
-    for (const player of players) {
-      if (player.group_leader_id === player.id && player.group_members.length > 1) {
-        if (seenLeaders.has(player.id)) continue;
-        seenLeaders.add(player.id);
-        const members = player.group_members
-          .map((id) => playerMap.get(id))
-          .filter((p): p is MediaPlayer => Boolean(p));
-        if (members.length > 1) {
-          groups.push({ leader: player, members });
-        }
-      }
-    }
-    return groups;
-  }, [players, playerMap]);
-
-  // Default leader: current active group leader, or first playing groupable speaker, or first groupable speaker
-  const defaultLeaderId = useMemo(() => {
-    if (activeGroups.length > 0) return activeGroups[0].leader.id;
-    const playing = groupablePlayers.find((p) => p.state === "playing");
-    if (playing) return playing.id;
-    return groupablePlayers[0]?.id ?? "";
-  }, [activeGroups, groupablePlayers]);
-
-  const [selectedLeaderId, setSelectedLeaderId] = useState<string>(defaultLeaderId);
-  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>(() => {
-    const initialLeader = playerMap.get(defaultLeaderId);
-    if (initialLeader && initialLeader.group_members.length > 0) {
-      return initialLeader.group_members.filter((id) => id !== defaultLeaderId);
-    }
-    return [];
-  });
-  const [applyingGroup, setApplyingGroup] = useState(false);
-  const [busyPlayerId, setBusyPlayerId] = useState<string | null>(null);
-
-  // Keep selected leader valid if snapshot players change
-  useEffect(() => {
-    if (
-      groupablePlayers.length > 0 &&
-      !groupablePlayers.some((p) => p.id === selectedLeaderId)
-    ) {
-      setSelectedLeaderId(defaultLeaderId);
-    }
-  }, [groupablePlayers, selectedLeaderId, defaultLeaderId]);
-
-  const handleSelectLeader = (nextLeaderId: string) => {
-    setSelectedLeaderId(nextLeaderId);
-    const leaderObj = playerMap.get(nextLeaderId);
-    if (leaderObj && leaderObj.group_leader_id === nextLeaderId && leaderObj.group_members.length > 1) {
-      setSelectedMemberIds(leaderObj.group_members.filter((id) => id !== nextLeaderId));
-    } else {
-      setSelectedMemberIds((prev) => prev.filter((id) => id !== nextLeaderId));
-    }
-  };
-
-  const toggleMember = (playerId: string) => {
-    if (playerId === selectedLeaderId) return;
-    setSelectedMemberIds((prev) =>
-      prev.includes(playerId)
-        ? prev.filter((id) => id !== playerId)
-        : [...prev, playerId]
-    );
-  };
-
-  const applyGroup = async (leaderId: string, followers: string[]) => {
-    if (!leaderId) return;
-    setApplyingGroup(true);
-    try {
-      const uniqueMembers = [
-        leaderId,
-        ...followers.filter((id) => id !== leaderId),
-      ];
-      await actions.setMediaGroup(leaderId, uniqueMembers);
-    } finally {
-      setApplyingGroup(false);
-    }
-  };
-
-  const handlePresetEverywhere = async () => {
-    const leaderId = selectedLeaderId || defaultLeaderId;
-    if (!leaderId) return;
-    const allFollowers = groupablePlayers
-      .map((p) => p.id)
-      .filter((id) => id !== leaderId);
-    setSelectedLeaderId(leaderId);
-    setSelectedMemberIds(allFollowers);
-    await applyGroup(leaderId, allFollowers);
-  };
-
-  const handlePresetDownstairs = async () => {
-    const downstairs = groupablePlayers.filter((p) =>
-      isDownstairsFloor(roomMap.get(p.room_id)?.floor)
-    );
-    const pool = downstairs.length > 0 ? downstairs : groupablePlayers;
-    if (pool.length === 0) return;
-
-    const leaderId = pool.some((p) => p.id === selectedLeaderId)
-      ? selectedLeaderId
-      : pool[0].id;
-    const followers = pool.map((p) => p.id).filter((id) => id !== leaderId);
-    setSelectedLeaderId(leaderId);
-    setSelectedMemberIds(followers);
-    await applyGroup(leaderId, followers);
-  };
-
-  const handlePresetUngroupAll = async () => {
-    setApplyingGroup(true);
-    try {
-      setSelectedMemberIds([]);
-      if (activeGroups.length > 0) {
-        for (const group of activeGroups) {
-          await actions.setMediaGroup(group.leader.id, [group.leader.id]);
-        }
-      } else if (selectedLeaderId) {
-        await actions.setMediaGroup(selectedLeaderId, [selectedLeaderId]);
-      }
-    } finally {
-      setApplyingGroup(false);
-    }
-  };
-
-  const handleMediaControl = async (
-    playerId: string,
-    cmd: Parameters<DashboardActions["controlMedia"]>[1]
-  ) => {
-    setBusyPlayerId(playerId);
-    try {
-      await actions.controlMedia(playerId, cmd);
-    } finally {
-      setBusyPlayerId(null);
-    }
-  };
-
-  const playingCount = players.filter((p) => p.state === "playing").length;
-  const syncedSpeakerCount = activeGroups.reduce(
-    (sum, g) => sum + g.members.length,
-    0
-  );
-
-  return (
-    <div className="space-y-6">
-      {/* Header summary strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            Multi-Room Audio &amp; Media
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            {playingCount} of {players.length} speaker
-            {players.length === 1 ? "" : "s"} active
-            {syncedSpeakerCount > 1
-              ? ` · ${syncedSpeakerCount} speakers synchronized`
-              : " · No active speaker groups"}
-          </p>
+    <GlassCard>
+      <section className="space-y-4" aria-label={name}>
+        <div className="detail-row">
+          <div>
+            <h3>{name}</h3>
+            <p className="detail-note">
+              {roomName(snapshot, player.room_id)} · {system}
+            </p>
+          </div>
+          <span className={online && state === "playing" ? "detail-warm" : "detail-note"}>
+            {online ? humanize(state) : "Offline"}
+          </span>
         </div>
-
-        {activeGroups.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {activeGroups.map((group) => (
-              <div
-                key={group.leader.id}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border border-indigo-500/30"
-              >
-                <Waves className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
-                <span>
-                  <strong className="font-semibold">{group.leader.name}</strong>
-                  {" + "}
-                  {group.members.length - 1}{" "}
-                  {group.members.length - 1 === 1 ? "room" : "rooms"} synced
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Multi-Room Speaker Grouping Matrix */}
-      <GlassCard
-        title="Multi-Room Speaker Grouping Matrix"
-        subtitle="Pick a leader speaker, toggle rooms to join, and sync playback across zones"
-        icon={<Link2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
-        highlight={activeGroups.length > 0 ? "indigo" : "none"}
-        action={
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={applyingGroup || groupablePlayers.length < 2}
-              onClick={() => void handlePresetEverywhere()}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 border border-indigo-500/30 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              Everywhere
-            </button>
-            <button
-              type="button"
-              disabled={applyingGroup || groupablePlayers.length < 2}
-              onClick={() => void handlePresetDownstairs()}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-200/80 hover:bg-slate-300/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-slate-800 dark:text-slate-200 border border-slate-300/80 dark:border-white/[0.1] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              Downstairs
-            </button>
-            <button
-              type="button"
-              disabled={applyingGroup || activeGroups.length === 0}
-              onClick={() => void handlePresetUngroupAll()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border border-rose-500/25 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              <Unlink className="w-3 h-3" />
-              Ungroup All
-            </button>
-          </div>
-        }
-      >
-        {groupablePlayers.length === 0 ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            No speakers currently advertise multi-room grouping support.
-          </p>
-        ) : (
-          <div className="space-y-5">
-            {/* Current Live Sync Topology */}
-            {activeGroups.length > 0 && (
-              <div className="rounded-xl p-3.5 bg-indigo-500/[0.07] dark:bg-indigo-500/[0.1] border border-indigo-500/20">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-2">
-                  Currently Synchronized Zones
-                </div>
-                <div className="space-y-2">
-                  {activeGroups.map((group) => (
-                    <div
-                      key={group.leader.id}
-                      className="flex flex-wrap items-center gap-2 text-xs"
-                    >
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-indigo-600 text-white shadow-sm">
-                        <Crown className="w-3 h-3" />
-                        {group.leader.name}
-                      </span>
-                      <span className="text-indigo-500 dark:text-indigo-400 font-medium">
-                        →
-                      </span>
-                      {group.members
-                        .filter((m) => m.id !== group.leader.id)
-                        .map((member) => (
-                          <span
-                            key={member.id}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium bg-white/80 dark:bg-slate-900/70 text-slate-800 dark:text-slate-100 border border-indigo-500/25"
-                          >
-                            <Link2 className="w-3 h-3 text-indigo-500" />
-                            {member.name}
-                          </span>
-                        ))}
+        {online && (
+          <>
+            {leader && (
+              <p className="detail-note">
+                {leader.id === id
+                  ? `Leading ${player.group_members.length} speakers`
+                  : `Grouped with ${leader.name}`}
+              </p>
+            )}
+            {player.media_title && (
+              <div className="detail-rule pt-4">
+                <p className="text-lg tracking-tight font-medium">{player.media_title}</p>
+                <p className="detail-note">
+                  {[player.media_artist, player.media_album, source].filter(Boolean).join(" · ")}
+                </p>
+                {position != null && duration != null && duration > 0 && (
+                  <div className="mt-3 detail-warm">
+                    <div className="detail-track">
+                      <div style={{ width: `${Math.max(0, Math.min(position / duration, 1)) * 100}%` }} />
                     </div>
-                  ))}
-                </div>
+                    <p className="detail-row detail-note mt-1">
+                      <span>{time(position)}</span>
+                      <span>{time(duration)}</span>
+                    </p>
+                  </div>
+                )}
               </div>
             )}
-
-            {/* Step 1: Leader Selection */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  1. Group Leader
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Controls playback &amp; source for synced rooms
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {groupablePlayers.map((player) => {
-                  const isLeaderSelected = player.id === selectedLeaderId;
-                  const room = roomMap.get(player.room_id);
-                  const isLiveLeader =
-                    player.group_leader_id === player.id &&
-                    player.group_members.length > 1;
-
-                  return (
-                    <button
-                      key={player.id}
-                      type="button"
-                      onClick={() => handleSelectLeader(player.id)}
-                      className={[
-                        "inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium border transition-all",
-                        isLeaderSelected
-                          ? "bg-indigo-600 text-white border-indigo-500 shadow-sm"
-                          : "bg-slate-100/80 dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 border-slate-200/80 dark:border-white/[0.08] hover:border-indigo-400/50",
-                      ].join(" ")}
-                    >
-                      <Crown
-                        className={[
-                          "w-3.5 h-3.5",
-                          isLeaderSelected
-                            ? "text-amber-300"
-                            : isLiveLeader
-                              ? "text-indigo-500 dark:text-indigo-400"
-                              : "text-slate-400",
-                        ].join(" ")}
-                      />
-                      <span>{player.name}</span>
-                      <span
-                        className={[
-                          "text-[11px]",
-                          isLeaderSelected
-                            ? "text-indigo-100"
-                            : "text-slate-500 dark:text-slate-400",
-                        ].join(" ")}
-                      >
-                        ({room?.name ?? formatRoomFallback(player.room_id)})
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="flex justify-center flex-wrap gap-2 empty:hidden">
+              {permits("previous") && (
+                <button
+                  type="button"
+                  className="detail-button"
+                  disabled={busy}
+                  aria-label="Previous track"
+                  onClick={() => control({ action: "previous" })}
+                >
+                  <SkipBack size={18} aria-hidden />
+                </button>
+              )}
+              {permits(playback) && (
+                <button
+                  type="button"
+                  className="detail-button primary"
+                  disabled={busy}
+                  aria-label={humanize(playback)}
+                  onClick={() => control({ action: playback })}
+                >
+                  {playback === "play" ? <Play size={20} aria-hidden /> : <Pause size={20} aria-hidden />}
+                </button>
+              )}
+              {permits("next") && (
+                <button
+                  type="button"
+                  className="detail-button"
+                  disabled={busy}
+                  aria-label="Next track"
+                  onClick={() => control({ action: "next" })}
+                >
+                  <SkipForward size={18} aria-hidden />
+                </button>
+              )}
+              {permits(mute) && (
+                <button
+                  type="button"
+                  className="detail-button"
+                  disabled={busy}
+                  aria-label={humanize(mute)}
+                  onClick={() => control({ action: mute })}
+                >
+                  {is_muted ? <VolumeX size={18} aria-hidden /> : <Volume2 size={18} aria-hidden />}
+                </button>
+              )}
             </div>
+            {volume_pct != null &&
+              (permits("set_volume") ? (
+                <BubbleSlider
+                  label={is_muted ? "Muted" : "Volume"}
+                  value={volume_pct}
+                  unit="%"
+                  disabled={busy}
+                  accent="amber"
+                  onCommit={(value) => control({ action: "set_volume", volume_pct: value })}
+                />
+              ) : (
+                <p className="detail-note">{is_muted ? "Muted" : `Volume ${volume_pct}%`}</p>
+              ))}
+            {permits("select_source") && player.source_list.length ? (
+              <label className="block">
+                <span className="detail-note block mb-1">Source</span>
+                <select
+                  className="detail-field"
+                  disabled={busy}
+                  value={source ?? ""}
+                  onChange={(e) => control({ action: "select_source", source: e.target.value })}
+                >
+                  {(!source || !player.source_list.includes(source)) && (
+                    <option value={source ?? ""} disabled>
+                      {source || "Choose source"}
+                    </option>
+                  )}
+                  {player.source_list.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              source && !player.media_title && <p className="detail-note">Source · {source}</p>
+            )}
+          </>
+        )}
+      </section>
+    </GlassCard>
+  );
+}
 
-            {/* Step 2: Member Checkboxes / Pills */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  2. Rooms to Sync with{" "}
-                  {playerMap.get(selectedLeaderId)?.name ?? "Leader"}
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {selectedMemberIds.length + (selectedLeaderId ? 1 : 0)} total in
-                  group
-                </span>
-              </div>
+function Groups({ snapshot, actions }: ViewProps) {
+  const { busy, run } = useCommand();
+  const candidates = snapshot.media_players.filter((p) => p.online !== false && p.supports_grouping);
+  const leaders = candidates.filter((p) => !p.group_leader_id || p.group_leader_id === p.id);
+  const groups = leaders.filter((p) => p.group_members.length > 1);
+  const [leaderId, setLeaderId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const leader =
+    leaders.find((p) => p.id === leaderId) ??
+    groups[0] ??
+    leaders.find((p) => p.state === "playing") ??
+    leaders[0];
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {groupablePlayers
-                  .filter((p) => p.id !== selectedLeaderId)
-                  .map((player) => {
-                    const checked = selectedMemberIds.includes(player.id);
-                    const room = roomMap.get(player.room_id);
-                    const currentlySyncedWithLeader =
-                      player.group_leader_id === selectedLeaderId;
+  if (!leader || candidates.length < 2) return null;
+  const options = candidates.filter(
+    (p) =>
+      p.id !== leader.id &&
+      p.ecosystem === leader.ecosystem &&
+      (!p.group_leader_id || p.group_leader_id === leader.id),
+  );
+  const selected = draft && leaderId === leader.id ? draft : leader.group_members;
+  const members = options.filter((p) => selected.includes(p.id)).map((p) => p.id);
+  const downstairs = (p: MediaPlayer) => {
+    const room = snapshot.rooms.find((r) => r.id === p.room_id);
+    return /main|downstairs|first|1st|ground/i.test(room?.floor ?? "");
+  };
+  const lower = options.filter(downstairs);
+  const change = (next: string[]) => {
+    setLeaderId(leader.id);
+    setDraft(next);
+  };
+  const apply = async (followers: string[]) => {
+    if (await run(() => actions.setMediaGroup(leader.id, [leader.id, ...followers]))) {
+      setDraft(null);
+    }
+  };
+  const ungroup = async () => {
+    const ok = await run(async () => {
+      for (const group of groups) {
+        const result = await actions.setMediaGroup(group.id, [group.id]);
+        if (!result.ok) return result;
+      }
+      return { ok: true, message: "Ungrouped" };
+    });
+    if (ok) setDraft(null);
+  };
 
-                    return (
-                      <button
-                        key={player.id}
-                        type="button"
-                        role="checkbox"
-                        aria-checked={checked}
-                        onClick={() => toggleMember(player.id)}
-                        className={[
-                          "flex items-center justify-between gap-2.5 p-3 rounded-xl border text-left transition-all",
-                          checked
-                            ? "bg-indigo-500/12 dark:bg-indigo-500/20 border-indigo-500/45 text-slate-900 dark:text-white"
-                            : "bg-slate-100/70 dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/[0.16]",
-                        ].join(" ")}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate">
-                            {room?.name ?? formatRoomFallback(player.room_id)}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                            {player.name}
-                          </div>
-                          {currentlySyncedWithLeader && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 mt-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                              Synced live
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          className={[
-                            "flex-shrink-0 w-5 h-5 rounded-md flex items-center justify-center border transition-colors",
-                            checked
-                              ? "bg-indigo-600 border-indigo-600 text-white"
-                              : "bg-white/80 dark:bg-slate-900/60 border-slate-300 dark:border-white/20 text-transparent",
-                          ].join(" ")}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-
-            {/* Apply Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/70 dark:border-white/[0.08]">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {selectedMemberIds.length > 0
-                  ? `Will group ${playerMap.get(selectedLeaderId)?.name ?? "leader"} with ${selectedMemberIds.length} additional speaker${selectedMemberIds.length === 1 ? "" : "s"}.`
-                  : `No additional rooms selected — applying will run ${playerMap.get(selectedLeaderId)?.name ?? "leader"} solo.`}
-              </p>
+  return (
+    <GlassCard>
+      <div className="space-y-4">
+        <div className="detail-row">
+          <h2>Speaker groups</h2>
+          <div className="flex gap-2 flex-wrap">
+            {options.length > 0 && (
               <button
                 type="button"
-                disabled={applyingGroup || !selectedLeaderId}
-                onClick={() => void applyGroup(selectedLeaderId, selectedMemberIds)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="detail-button"
+                disabled={busy}
+                onClick={() => void apply(options.map((p) => p.id))}
               >
-                <Link2 className="w-4 h-4" />
-                {applyingGroup ? "Applying Group..." : "Apply Speaker Group"}
+                All compatible
               </button>
-            </div>
+            )}
+            {downstairs(leader) && lower.length > 0 && (
+              <button
+                type="button"
+                className="detail-button"
+                disabled={busy}
+                onClick={() => void apply(lower.map((p) => p.id))}
+              >
+                Downstairs
+              </button>
+            )}
+            {groups.length > 0 && (
+              <button
+                type="button"
+                className="detail-button"
+                disabled={busy}
+                onClick={() => void ungroup()}
+              >
+                Ungroup all
+              </button>
+            )}
           </div>
-        )}
-      </GlassCard>
-
-      {/* Per-Room Speaker Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {players.map((player) => {
-          const room = roomMap.get(player.room_id);
-          const roomLabel = room?.name ?? formatRoomFallback(player.room_id);
-          const isPlaying = player.state === "playing";
-          const isPaused = player.state === "paused";
-          const isActive = isPlaying || isPaused || player.state === "buffering";
-
-          const isGroupLeader =
-            player.group_leader_id === player.id &&
-            player.group_members.length > 1;
-          const isGroupFollower =
-            Boolean(player.group_leader_id) &&
-            player.group_leader_id !== player.id;
-          const leaderPlayer = player.group_leader_id
-            ? playerMap.get(player.group_leader_id)
-            : undefined;
-
-          const hasProgress =
-            player.media_duration_s !== null &&
-            player.media_duration_s > 0 &&
-            player.media_position_s !== null;
-          const progressPct = hasProgress
-            ? Math.min(
-                100,
-                Math.max(
-                  0,
-                  ((player.media_position_s ?? 0) / (player.media_duration_s ?? 1)) *
-                    100
-                )
-              )
-            : 0;
-
-          const isBusy = busyPlayerId === player.id;
-
-          return (
-            <GlassCard
-              key={player.id}
-              title={player.name}
-              subtitle={roomLabel}
-              icon={
-                <Speaker
-                  className={[
-                    "w-4 h-4",
-                    isPlaying
-                      ? "text-indigo-500 dark:text-indigo-400"
-                      : "text-slate-500 dark:text-slate-400",
-                  ].join(" ")}
-                />
-              }
-              highlight={isPlaying ? "indigo" : isPaused ? "amber" : "none"}
-              action={
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${ECOSYSTEM_BADGE_STYLES[player.ecosystem]}`}
-                  >
-                    {ECOSYSTEM_LABELS[player.ecosystem]}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${STATE_BADGE_STYLES[player.state]}`}
-                  >
-                    {isPlaying && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    )}
-                    {STATE_LABELS[player.state]}
-                  </span>
-                </div>
-              }
+        </div>
+        <div className="detail-grid">
+          <label>
+            <span className="detail-note block mb-2">Play from</span>
+            <select
+              className="detail-field"
+              disabled={busy}
+              value={leader.id}
+              onChange={(event) => {
+                setLeaderId(event.target.value);
+                setDraft(null);
+              }}
             >
-              <div className="space-y-4">
-                {/* Group Role Indicator */}
-                {(isGroupLeader || isGroupFollower) && (
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-xs text-indigo-700 dark:text-indigo-200">
-                    {isGroupLeader ? (
-                      <>
-                        <Crown className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />
-                        <span>
-                          <strong>Group Leader</strong> · synced with{" "}
-                          {player.group_members.length - 1}{" "}
-                          {player.group_members.length - 1 === 1
-                            ? "speaker"
-                            : "speakers"}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0" />
-                        <span>
-                          Synced with{" "}
-                          <strong>{leaderPlayer?.name ?? "Group Leader"}</strong>
-                        </span>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* Now Playing Section */}
-                <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.06]">
-                  <div className="flex-shrink-0 w-14 h-14 rounded-xl overflow-hidden bg-slate-200/80 dark:bg-slate-800 flex items-center justify-center border border-slate-300/60 dark:border-white/[0.08]">
-                    {player.media_artwork_url ? (
-                      <img
-                        src={player.media_artwork_url}
-                        alt={player.media_title ?? player.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : isPlaying ? (
-                      <Disc3 className="w-6 h-6 text-indigo-500 animate-spin" />
-                    ) : (
-                      <Music className="w-6 h-6 text-slate-400" />
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    {player.media_title ? (
-                      <>
-                        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {player.media_title}
-                        </div>
-                        <div className="text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                          {player.media_artist ?? "Unknown Artist"}
-                          {player.media_album ? ` · ${player.media_album}` : ""}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                          Nothing playing
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Press play or choose a source below
-                        </div>
-                      </>
-                    )}
-
-                    {/* Progress bar when active */}
-                    {isActive && hasProgress && (
-                      <div className="mt-2.5">
-                        <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-indigo-500 dark:bg-indigo-400 transition-[width] duration-300"
-                            style={{ width: `${progressPct}%` }}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] tabular-nums text-slate-500 dark:text-slate-400 mt-1">
-                          <span>{formatTime(player.media_position_s)}</span>
-                          <span>{formatTime(player.media_duration_s)}</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Transport Controls */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      aria-label={`Previous track on ${player.name}`}
-                      onClick={() =>
-                        void handleMediaControl(player.id, { action: "previous" })
-                      }
-                      className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/[0.08] transition-colors disabled:opacity-50"
-                    >
-                      <SkipBack className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      aria-label={
-                        isPlaying
-                          ? `Pause ${player.name}`
-                          : `Play ${player.name}`
-                      }
-                      onClick={() =>
-                        void handleMediaControl(player.id, {
-                          action: isPlaying ? "pause" : "play",
-                        })
-                      }
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
-                    >
-                      {isPlaying ? (
-                        <>
-                          <Pause className="w-4 h-4" />
-                          Pause
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-4 h-4" />
-                          Play
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      aria-label={`Next track on ${player.name}`}
-                      onClick={() =>
-                        void handleMediaControl(player.id, { action: "next" })
-                      }
-                      className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/[0.08] transition-colors disabled:opacity-50"
-                    >
-                      <SkipForward className="w-4 h-4" />
-                    </button>
-                  </div>
-
+              {leaders.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset className="min-w-0" disabled={busy}>
+            <legend className="detail-note mb-2">Also play on</legend>
+            <div className="flex flex-wrap gap-2">
+              {options.map((p) => {
+                const checked = members.includes(p.id);
+                return (
                   <button
                     type="button"
-                    disabled={isBusy}
-                    aria-label={
-                      player.is_muted
-                        ? `Unmute ${player.name}`
-                        : `Mute ${player.name}`
-                    }
+                    key={p.id}
+                    role="checkbox"
+                    aria-checked={checked}
+                    className="detail-choice"
                     onClick={() =>
-                      void handleMediaControl(player.id, {
-                        action: player.is_muted ? "unmute" : "mute",
-                      })
+                      change(checked ? members.filter((id) => id !== p.id) : [...members, p.id])
                     }
-                    className={[
-                      "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors disabled:opacity-50",
-                      player.is_muted
-                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
-                        : "bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/[0.08]",
-                    ].join(" ")}
                   >
-                    {player.is_muted ? (
-                      <>
-                        <VolumeX className="w-4 h-4" />
-                        Muted
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 className="w-4 h-4" />
-                        Mute
-                      </>
-                    )}
+                    {checked && <Check aria-hidden size={16} />}
+                    {p.name}
                   </button>
-                </div>
-
-                {/* Bubble Card-style inline Volume Slider */}
-                <BubbleSlider
-                  value={player.is_muted ? 0 : player.volume_pct}
-                  min={0}
-                  max={100}
-                  step={1}
-                  unit="%"
-                  label={player.is_muted ? "Volume (Muted)" : "Volume"}
-                  accent={player.is_muted ? "rose" : "indigo"}
-                  icon={
-                    player.is_muted ? (
-                      <VolumeX className="w-4 h-4 text-rose-500" />
-                    ) : (
-                      <Volume2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-                    )
-                  }
-                  onCommit={(nextVol) => {
-                    void handleMediaControl(player.id, {
-                      action: "set_volume",
-                      volume_pct: Math.round(nextVol),
-                    });
-                  }}
-                />
-
-                {/* Source Selector */}
-                {player.source_list.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <span className="inline-flex items-center gap-1">
-                        <Radio className="w-3 h-3" />
-                        Input Source
-                      </span>
-                      {player.source && (
-                        <span className="text-slate-700 dark:text-slate-300">
-                          {player.source}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {player.source_list.map((src) => {
-                        const isCurrentSource = player.source === src;
-                        return (
-                          <button
-                            key={src}
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              void handleMediaControl(player.id, {
-                                action: "select_source",
-                                source: src,
-                              })
-                            }
-                            className={[
-                              "px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors disabled:opacity-50",
-                              isCurrentSource
-                                ? "bg-indigo-600 text-white border-indigo-500"
-                                : "bg-slate-100/80 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-white/[0.08] hover:border-indigo-400/50",
-                            ].join(" ")}
-                          >
-                            {src}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </GlassCard>
-          );
-        })}
+                );
+              })}
+              {!options.length && <p className="detail-note">No compatible speakers available.</p>}
+            </div>
+          </fieldset>
+        </div>
+        <div className="detail-row detail-rule pt-4">
+          <p className="detail-note">
+            {members.length ? `${members.length + 1} speakers selected` : "Play on this speaker only"}
+          </p>
+          <button
+            type="button"
+            className="detail-button primary"
+            disabled={busy || !options.length || (!members.length && !leader.group_members.length)}
+            onClick={() => void apply(members)}
+          >
+            Apply speaker group
+          </button>
+        </div>
       </div>
+    </GlassCard>
+  );
+}
+
+export function MediaView({ snapshot, actions }: ViewProps) {
+  const players = snapshot.media_players;
+  const playing = players.filter((p) => p.online !== false && p.state === "playing");
+  const grouped = players.filter((p) => p.online !== false && p.group_leader_id);
+  return (
+    <div className="detail">
+      {players.length ? (
+        <>
+          <Summary icon={AudioLines} title={`${playing.length} of ${players.length} speakers playing`}>
+            {grouped.length ? `${grouped.length} grouped` : "No speaker groups"}
+          </Summary>
+          <Groups snapshot={snapshot} actions={actions} />
+          <div className="detail-grid">
+            {players.map((player) => (
+              <Speaker key={player.id} snapshot={snapshot} actions={actions} player={player} />
+            ))}
+          </div>
+        </>
+      ) : (
+        <Empty icon={AudioLines} title="No speakers connected">
+          Add media players in Home Assistant and map them to rooms.
+        </Empty>
+      )}
     </div>
   );
-};
+}

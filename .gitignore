@@ -63,3 +63,6 @@ htmlcov/
 # Logs & temp files
 *.tmp
 tmp/
+frontend/dist-public/
+frontend/test-results/
+frontend/playwright-report/

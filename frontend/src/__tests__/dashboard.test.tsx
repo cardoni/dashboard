@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { DashboardActions } from "../api/client";
 import { AppliancesView } from "../components/views/AppliancesView";
+import { ClimateView } from "../components/views/ClimateView";
 import { DevicesView } from "../components/views/DevicesView";
+import { LightsView } from "../components/views/LightsView";
 import { MediaView } from "../components/views/MediaView";
+import { NetworkView } from "../components/views/NetworkView";
 import { SecurityView } from "../components/views/SecurityView";
 import type { DashboardSnapshot } from "../types/dashboard";
 
@@ -467,16 +470,9 @@ describe("Cardoni Home Dashboard Frontend", () => {
     const alertsSection = screen.getByRole("region", {
       name: /Active Alerts/i,
     });
-    expect(
-      within(alertsSection).getByText("Dryer Cycle Complete")
-    ).toBeInTheDocument();
-    expect(
-      within(alertsSection).getByText("Low Battery Detected")
-    ).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/snapshot",
-      expect.objectContaining({ method: "GET" })
-    );
+    expect(within(alertsSection).getByText("Dryer Cycle Complete")).toBeInTheDocument();
+    expect(within(alertsSection).getByText("Low Battery Detected")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/snapshot", expect.objectContaining({ method: "GET" }));
   });
 
   it("SecurityView opens the PIN/confirmation modal when clicking Disarm and dispatches controlAlarm('disarm', { pin, confirmed: true })", async () => {
@@ -517,9 +513,7 @@ describe("Cardoni Home Dashboard Frontend", () => {
 
     render(<MediaView snapshot={snapshot} actions={actions} />);
 
-    expect(
-      screen.getByText("Multi-Room Speaker Grouping Matrix")
-    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Speaker groups" })).toBeInTheDocument();
 
     // Toggle Patio Sonos checkbox to add it alongside Kitchen Sonos under Living Room Sonos leader
     const patioCheckbox = screen.getByRole("checkbox", { name: /Patio Sonos/i });
@@ -551,16 +545,14 @@ describe("Cardoni Home Dashboard Frontend", () => {
     expect(screen.getByText("Smart Washer")).toBeInTheDocument();
     expect(screen.getByText("68%")).toBeInTheDocument();
     expect(screen.getByText("14 min left")).toBeInTheDocument();
-    expect(screen.getByText("Current: Rinse")).toBeInTheDocument();
+    expect(screen.getByText("Current phase · Rinse")).toBeInTheDocument();
     expect(screen.getByText("Fill")).toBeInTheDocument();
     expect(screen.getByText("Wash")).toBeInTheDocument();
     expect(screen.getByText("Spin")).toBeInTheDocument();
 
     // Dryer completion banner & acknowledge action
     expect(screen.getByText("Smart Dryer")).toBeInTheDocument();
-    expect(
-      screen.getByText("Cycle Complete — Ready to Unload")
-    ).toBeInTheDocument();
+    expect(screen.getByText("Cycle complete · Ready to unload")).toBeInTheDocument();
     const ackBtn = screen.getByRole("button", {
       name: /Cycle Complete — Acknowledge/i,
     });
@@ -568,10 +560,7 @@ describe("Cardoni Home Dashboard Frontend", () => {
 
     fireEvent.click(ackBtn);
     await waitFor(() => {
-      expect(actions.controlAppliance).toHaveBeenCalledWith(
-        "dryer_1",
-        "acknowledge"
-      );
+      expect(actions.controlAppliance).toHaveBeenCalledWith("dryer_1", "acknowledge");
     });
   });
 
@@ -581,19 +570,12 @@ describe("Cardoni Home Dashboard Frontend", () => {
 
     render(<DevicesView snapshot={snapshot} actions={actions} />);
 
-    const watchdogHeading = screen.getByText("Battery & Offline Watchdog");
-    expect(watchdogHeading).toBeInTheDocument();
-
-    // Locate the Watchdog GlassCard container
-    const watchdogCard = watchdogHeading.closest(".rounded-2xl");
-    expect(watchdogCard).not.toBeNull();
-    const watchdogScope = within(watchdogCard as HTMLElement);
+    const watchdogScope = within(screen.getByRole("region", { name: "Battery and connection alerts" }));
+    expect(watchdogScope.getByRole("heading", { name: "Needs attention" })).toBeInTheDocument();
 
     // Offline IoT device
     expect(watchdogScope.getByText("Garage Side Plug")).toBeInTheDocument();
-    expect(
-      watchdogScope.getByText(/Offline \/ Unavailable/i)
-    ).toBeInTheDocument();
+    expect(watchdogScope.getByText(/Offline \/ Unavailable/i)).toBeInTheDocument();
 
     // Low-battery IoT device
     expect(watchdogScope.getByText("Front Door Lock")).toBeInTheDocument();
@@ -604,8 +586,236 @@ describe("Cardoni Home Dashboard Frontend", () => {
     expect(watchdogScope.getByText(/Low battery \(12%\)/i)).toBeInTheDocument();
 
     // Healthy device should NOT be surfaced in Watchdog panel
-    expect(
-      watchdogScope.queryByText("Living Room Media Plug")
-    ).not.toBeInTheDocument();
+    expect(watchdogScope.queryByText("Living Room Media Plug")).not.toBeInTheDocument();
+  });
+});
+
+describe("Live device controls", () => {
+  function home() {
+    const snapshot = createMockSnapshot();
+    snapshot.mode = "ha";
+    snapshot.host.ha_mode = "ha";
+    return { snapshot, actions: createMockActions() };
+  }
+
+  function confirm(name: string) {
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("Security PIN"), { target: { value: "285194" } });
+    fireEvent.click(dialog.getByRole("button", { name }));
+  }
+
+  afterEach(cleanup);
+
+  it("loads a private snapshot only on request, handles failure, hides on page exit and rejects other URLs", () => {
+    const { snapshot, actions } = home();
+    snapshot.security.state = "unavailable";
+    const camera = snapshot.security.cameras[0];
+    camera.id = "camera.front";
+    camera.snapshot_url = "/api/cameras/camera.front/snapshot";
+    const { rerender } = render(<SecurityView snapshot={snapshot} actions={actions} />);
+    expect(screen.queryByRole("button", { name: /arm/i })).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View snapshot" }));
+    const img = screen.getByAltText("Front Doorbell snapshot");
+    expect(img.getAttribute("src")).toMatch(/^\/api\/cameras\/camera\.front\/snapshot\?t=/);
+    fireEvent.error(img);
+    expect(screen.getByRole("alert")).toHaveTextContent("Snapshot unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.load(screen.getByAltText("Front Doorbell snapshot"));
+    expect(screen.getByRole("img")).toHaveAttribute("referrerpolicy", "no-referrer");
+    fireEvent(window, new Event("pagehide"));
+    expect(document.querySelector("img")).toBeNull();
+    camera.snapshot_url = "https://example.org/image";
+    rerender(<SecurityView snapshot={snapshot} actions={actions} />);
+    expect(screen.queryByRole("button", { name: "View snapshot" })).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("respects fixture capabilities, skips unavailable lights and commits white balance once", async () => {
+    const { snapshot, actions } = home();
+    snapshot.lights[0].supports_dimming = false;
+    snapshot.lights[1].online = false;
+    render(<LightsView snapshot={snapshot} actions={actions} />);
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.queryByRole("slider", { name: "Brightness" })).toBeNull();
+    const balance = screen.getByRole("slider", { name: "Living Room Lamp color temperature" });
+    fireEvent.change(balance, { target: { value: "2900" } });
+    expect(actions.controlLight).not.toHaveBeenCalled();
+    fireEvent.pointerUp(balance);
+    await waitFor(() =>
+      expect(actions.controlLight).toHaveBeenCalledWith("light_living_main", { color_temp_k: 2900 }),
+    );
+    expect(actions.controlLight).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires confirmation and the PIN for live scenes", async () => {
+    const { snapshot, actions } = home();
+    render(<LightsView snapshot={snapshot} actions={actions} />);
+    fireEvent.click(screen.getByRole("button", { name: /Evening Relax/ }));
+    expect(actions.activateScene).not.toHaveBeenCalled();
+    confirm("Activate scene");
+    await waitFor(() =>
+      expect(actions.activateScene).toHaveBeenCalledWith("scene_evening", "285194", true),
+    );
+  });
+
+  it("pages large scene collections and prevents bulk controls from affecting filtered fixtures", () => {
+    const { snapshot, actions } = home();
+    snapshot.lights.push({ ...snapshot.lights[0], id: "light.desk", name: "Desk lamp" });
+    const scene = snapshot.scenes[0];
+    snapshot.scenes = Array.from({ length: 66 }, (_, i) => ({
+      ...scene,
+      id: `scene.evening_${i}`,
+      name: `Evening ${i}`,
+      room_id: "living_room",
+    }));
+    render(<LightsView snapshot={snapshot} actions={actions} initialRoomId="living_room" />);
+    expect(screen.getByRole("combobox")).toHaveValue("living_room");
+    expect(screen.getAllByRole("button", { name: /Evening/ })).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "Next scenes" }));
+    expect(screen.getByText("Evening 4")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Evening 65" } });
+    expect(screen.getByText("Evening 65")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "desk" } });
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /lights off/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getAllByRole("switch")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "All lights off" })).toBeInTheDocument();
+    expect(actions.controlRoomLights).not.toHaveBeenCalled();
+  });
+
+  it("keeps RGB previews local and sends RGB independently from white balance", async () => {
+    const { snapshot, actions } = home();
+    snapshot.lights[0].supports_color = true;
+    render(<LightsView snapshot={snapshot} actions={actions} />);
+    const picker = screen.getByLabelText("Living Room Lamp custom color");
+    fireEvent.change(picker, { target: { value: "#438f90" } });
+    fireEvent.change(picker, { target: { value: "#0011ff" } });
+    expect(actions.controlLight).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply color" }));
+    await waitFor(() =>
+      expect(actions.controlLight).toHaveBeenCalledWith("light_living_main", {
+        is_on: true,
+        rgb_color: [0, 17, 255],
+      }),
+    );
+    const amber = screen.getByRole("button", { name: "Living Room Lamp · Amber" });
+    await waitFor(() => expect(amber).toBeEnabled());
+    fireEvent.click(amber);
+    await waitFor(() =>
+      expect(actions.controlLight).toHaveBeenCalledWith("light_living_main", {
+        is_on: true,
+        rgb_color: [255, 175, 45],
+      }),
+    );
+    expect(actions.controlLight).toHaveBeenCalledTimes(2);
+  });
+
+  it("omits missing appliance telemetry and gates LG actions on capabilities and PIN", async () => {
+    const { snapshot, actions } = home();
+    const washer = snapshot.appliances[0];
+    snapshot.appliances = [washer];
+    washer.door_open = null;
+    washer.power_w = washer.progress_pct = washer.remaining_minutes = null;
+    washer.status = "paused";
+    washer.supported_actions = [];
+    const { rerender } = render(<AppliancesView snapshot={snapshot} actions={actions} />);
+    expect(screen.queryByText(/Door closed|0 W|0 min left|0%/)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    washer.supported_actions = ["resume"];
+    washer.door_open = false;
+    rerender(<AppliancesView snapshot={snapshot} actions={actions} />);
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(actions.controlAppliance).not.toHaveBeenCalled();
+    confirm("Resume");
+    await waitFor(() =>
+      expect(actions.controlAppliance).toHaveBeenCalledWith("washer_1", "resume", "285194", true),
+    );
+  });
+
+  it("always guards unlocking and honors a protected plug", async () => {
+    const { snapshot, actions } = home();
+    snapshot.devices[0].requires_confirm = false;
+    snapshot.devices[2].requires_confirm = true;
+    render(<DevicesView snapshot={snapshot} actions={actions} />);
+    fireEvent.click(screen.getByRole("button", { name: "Unlock (PIN)" }));
+    expect(actions.controlDevice).not.toHaveBeenCalled();
+    confirm("Unlock");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(actions.controlDevice).toHaveBeenCalledWith("lock_front", {
+      action: "unlock",
+      pin: "285194",
+      confirmed: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Turn off (PIN)" }));
+    expect(actions.controlDevice).toHaveBeenCalledTimes(1);
+    confirm("Turn off");
+    await waitFor(() =>
+      expect(actions.controlDevice).toHaveBeenCalledWith("plug_living", {
+        action: "turn_off",
+        pin: "285194",
+        confirmed: true,
+      }),
+    );
+  });
+
+  it("lists offline Hue fixtures and opens their room without sending a light command", () => {
+    const { snapshot, actions } = home();
+    snapshot.devices = [];
+    snapshot.lights[1].online = false;
+    const onNavigate = vi.fn();
+    render(<DevicesView snapshot={snapshot} actions={actions} onNavigate={onNavigate} />);
+    const warnings = within(screen.getByRole("region", { name: "Battery and connection alerts" }));
+    expect(warnings.getByText("Kitchen Island")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Lights · 2" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "offline" } });
+    expect(screen.queryByRole("button", { name: /Living Room Lamp/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Kitchen Island/ }));
+    expect(onNavigate).toHaveBeenCalledWith("lights", "kitchen");
+    expect(actions.controlLight).not.toHaveBeenCalled();
+  });
+
+  it("sends both thermostat range bounds and hides unsupported settings", async () => {
+    const { snapshot, actions } = home();
+    snapshot.climate.thermostats[0].target_temp_f = null;
+    snapshot.climate.thermostats[0].hvac_modes = ["heat_cool", "off"];
+    render(<ClimateView snapshot={snapshot} actions={actions} />);
+    expect(screen.queryByRole("button", { name: "Eco" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Increase Heat to" }));
+    await waitFor(() =>
+      expect(actions.controlThermostat).toHaveBeenCalledWith("climate_main", {
+        target_temp_low_f: 69,
+        target_temp_high_f: 74,
+      }),
+    );
+  });
+
+  it("hides unavailable media actions, unknown volume and incompatible groups", () => {
+    const { snapshot, actions } = home();
+    const first = snapshot.media_players[0];
+    first.supported_actions = ["pause"];
+    first.volume_pct = null;
+    snapshot.media_players[2].ecosystem = "airplay";
+    render(<MediaView snapshot={snapshot} actions={actions} />);
+    expect(screen.queryByRole("checkbox", { name: "Patio Sonos" })).toBeNull();
+    const speaker = within(screen.getByRole("region", { name: first.name }));
+    expect(speaker.queryByRole("slider")).toBeNull();
+    expect(speaker.getAllByRole("button")).toHaveLength(1);
+    expect(speaker.getByRole("button", { name: "Pause" })).toBeEnabled();
+  });
+
+  it("distinguishes unknown internet status and probes independently of speed tests", async () => {
+    const { snapshot, actions } = home();
+    snapshot.network.wan_online = null;
+    snapshot.network.download_mbps = snapshot.network.upload_mbps = snapshot.network.latency_ms = null;
+    snapshot.network.supports_speedtest = false;
+    actions.probeNetwork = vi.fn(async () => ({ ok: true, message: "OK" }));
+    render(<NetworkView snapshot={snapshot} actions={actions} />);
+    expect(screen.getByText("Internet status unknown")).toBeInTheDocument();
+    expect(screen.queryByText("Download")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run speed test" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(actions.probeNetwork).toHaveBeenCalledTimes(1));
   });
 });

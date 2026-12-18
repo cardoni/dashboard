@@ -1,6 +1,6 @@
 # Mac Mini Production Setup Runbook
 
-This runbook walks through deploying **Cardoni Home Dashboard** on a dedicated **Mac mini** running Home Assistant OS in a local VM, isolated behind an IoT VLAN and accessed remotely only over a private mesh VPN.
+For a local Docker Desktop installation on this Mac follow [Live setup](live-setup.md). This alternative runbook covers deploying **Cardoni Home Dashboard** on a dedicated **Mac mini** running Home Assistant OS in a local VM, isolated behind an IoT VLAN and accessed remotely only over a private mesh VPN.
 
 ---
 
@@ -38,7 +38,7 @@ Per the official Home Assistant macOS installation guide, running **Home Assista
    - **Boot**: Enable **UEFI Boot**, import the `.qcow2` disk as VirtIO.
    - **Network**: Set to **Bridged (Advanced)** on the Mac mini's Ethernet interface so HA OS receives its own LAN IP and mDNS (`homeassistant.local:8123`).
    - **USB**: Pass through any Zigbee/Z-Wave/Thread USB stick if used.
-4. Boot the VM and verify `http://homeassistant.local:8123` is reachable from the Mac mini.
+4. Boot the VM and verify the VM via a trusted HTTPS endpoint is reachable from the Mac mini.
 
 ### Option B: VMware Fusion (Free for Personal Use)
 
@@ -46,11 +46,9 @@ Per the official Home Assistant macOS installation guide, running **Home Assista
 2. Create a custom Linux 64-bit VM with UEFI firmware, 2+ vCPUs, 4 GB RAM, and **Bridged Networking (Autodetect / Ethernet)**.
 3. Attach the `.vmdk` as the primary disk, boot, and assign a static DHCP lease on your router.
 
-### Generate a Home Assistant Long-Lived Access Token
+### Configure trusted HTTPS
 
-1. Sign into Home Assistant at `http://homeassistant.local:8123`.
-2. Open your **Profile → Security → Long-Lived Access Tokens**.
-3. Create a token named `cardoni-home-dashboard` and copy it immediately—you will place it only in the automation user's `.env` file.
+For a separate VM, expose a private HTTPS origin with a certificate trusted by the Mac before using the setup wizard. Plain HTTP is accepted only on the same host over loopback.
 
 ---
 
@@ -80,31 +78,14 @@ cd ~/code
 git clone <your-repo-url> dashboard
 cd dashboard
 
-# Install Python .venv, frontend dependencies, and seed .env
+# Install Python .venv, frontend dependencies
 make setup
 
 # Build the production React bundle (served by FastAPI)
 make build
 ```
 
-Copy the example entity mapping and edit both `.env` and `config/home.yaml`:
-
-```bash
-cp config/home.example.yaml config/home.yaml
-chmod 600 .env config/home.yaml
-```
-
-In `.env`, verify the production settings:
-
-```dotenv
-DASHBOARD_MODE=ha
-DASHBOARD_HOST=127.0.0.1
-DASHBOARD_PORT=8420
-HA_URL=http://homeassistant.local:8123
-HA_TOKEN=<your-long-lived-access-token>
-HOME_CONFIG_PATH=config/home.yaml
-DASHBOARD_DB_PATH=data/dashboard.db
-```
+Authorize the dashboard using [Live setup](live-setup.md). Run `make connect` in a private terminal and `make check-home` to check the saved mapping.
 
 ### 4.2 Install and Start the `launchd` LaunchAgent
 
@@ -122,7 +103,8 @@ DASHBOARD_DB_PATH=data/dashboard.db
 4. Verify it is bound **only** to loopback and healthy:
    ```bash
    lsof -nP -iTCP:8420 -sTCP:LISTEN
-   curl -s http://127.0.0.1:8420/api/health
+   # Expect HTTP 401 until you sign in.
+   curl -i http://127.0.0.1:8420/api/health
    tail -n 20 ~/Library/Logs/cardoni-dashboard/stdout.log
    ```
 
@@ -150,7 +132,7 @@ tailscale serve --bg http://127.0.0.1:8420
 tailscale serve status
 ```
 
-Add your tailnet origin to `DASHBOARD_ALLOWED_ORIGINS` in `.env` so WebSocket origin validation accepts your remote devices:
+Add your tailnet origin to `DASHBOARD_ALLOWED_ORIGINS` in `.env` so same-origin validation accepts your remote devices:
 
 ```dotenv
 DASHBOARD_ALLOWED_ORIGINS=http://127.0.0.1:8420,http://localhost:8420,https://home-mac-mini.tail1234.ts.net
@@ -169,28 +151,16 @@ If you terminate WireGuard on your router (e.g., UniFi, OPNsense, pfSense) or on
 
 ## 6. Security PIN Hash & Optional `ring-summarizer` Integration
 
-### 6.1 Generate a SHA-256 PIN Hash
+### 6.1 Protect sensitive commands
 
-Sensitive commands (disarming Ring Alarm, unlocking smart locks, opening garage doors) verify the user's PIN against `SECURITY_PIN_SHA256`. Never store your production PIN in plaintext.
-
-```bash
-python3 -c "import getpass, hashlib; pin = getpass.getpass('Enter PIN: '); print(hashlib.sha256(pin.encode()).hexdigest())"
-```
-
-Paste the resulting 64-character hex digest into `.env`:
-
-```dotenv
-SECURITY_PIN_SHA256=<64-char-sha256-hex-digest>
-```
-
-Remove or leave `DEMO_PIN` unused in `DASHBOARD_MODE=ha`.
+Run `make pair` or `make connect` during initial setup. These commands create salted scrypt verifiers for the password and PIN in the owner-only `.env.live` file. Live mode ignores `DEMO_PIN` and old SHA-256 PINs. Without a scrypt PIN, sensitive commands remain disabled.
 
 ### 6.2 Connect Optional `ring-summarizer` (Read-Only)
 
 If you run the companion `ring-summarizer` service to generate concise AI summaries of Ring camera motion events, add its base URL and read-only bearer token to `.env`:
 
 ```dotenv
-RING_SUMMARIZER_URL=https://ring-summarizer.fly.dev
+RING_SUMMARIZER_URL=https://summaries.example.invalid
 RING_SUMMARIZER_TOKEN=<read-only-api-token>
 ```
 

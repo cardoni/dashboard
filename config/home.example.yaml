@@ -1,8 +1,8 @@
 # Cardoni Home Dashboard — Home Assistant Entity Mapping Template
 #
-# Copy this file to `config/home.yaml` and set `HOME_CONFIG_PATH=config/home.yaml`
-# in your local `.env` file when running in `DASHBOARD_MODE=ha`.
-# Entity IDs below are examples; replace them with your actual Home Assistant entity IDs.
+# Prefer the interactive Home Assistant setup. For manual mappings, copy only
+# the entries you need to config/home.yaml and replace every example ID.
+# Each entry grants access, including physical controls for writable domains.
 
 home:
   name: Cardoni Home
@@ -49,8 +49,9 @@ rooms:
 # Security: Ring Alarm (via ring-mqtt / Home Assistant Ring integration)
 # ---------------------------------------------------------------------------
 security:
+  # Optional. The native Ring camera integration does not expose an alarm panel.
+  # If your panel requires its own code, store HA_ALARM_CODE outside this file.
   alarm_entity_id: alarm_control_panel.ring_alarm
-  pin_required_for_disarm: true
   sensors:
     - entity_id: binary_sensor.front_door_contact
       name: Front Door
@@ -73,12 +74,16 @@ security:
       sensor_type: motion
       battery_entity: sensor.living_room_motion_battery
   cameras:
+    # For Ring use camera.<device>_live_view and event.<device>_motion.
+    # Legacy binary motion sensors are also supported.
     - entity_id: camera.front_doorbell
+      provider: ring
       name: Front Doorbell
       room_id: entryway
       motion_entity: binary_sensor.front_doorbell_motion
       battery_entity: sensor.front_doorbell_battery
     - entity_id: camera.driveway_floodlight
+      provider: ring
       name: Driveway Floodlight
       room_id: garage
       motion_entity: binary_sensor.driveway_floodlight_motion
@@ -87,6 +92,8 @@ security:
 # Climate: Thermostats (Ecobee / Nest) & Room Sensors
 # ---------------------------------------------------------------------------
 climate:
+  # Normally auto-detected from HA. Set to C or F to override.
+  # temperature_unit: F
   outdoor_temp_entity: sensor.outdoor_temperature
   outdoor_condition_entity: weather.home
   thermostats:
@@ -118,10 +125,13 @@ climate:
 # ---------------------------------------------------------------------------
 # Lights & Scenes
 # ---------------------------------------------------------------------------
+light_zones: []  # Optional Hue zones with entity_id and name, separate from fixtures.
 lights:
+  # Hue brightness, color temperature range and availability come from HA.
   - entity_id: light.living_room_main
     name: Living Room Ceiling
     room_id: living_room
+    # power_entity: sensor.living_room_main_power
   - entity_id: light.living_room_floor_lamp
     name: Floor Lamp
     room_id: living_room
@@ -142,6 +152,7 @@ lights:
     room_id: entryway
 
 scenes:
+  # Scene actions run on HA with all of their configured effects. Review each.
   - entity_id: scene.good_morning
     name: Good Morning
     icon: sunrise
@@ -194,11 +205,22 @@ appliances:
     name: Washer
     appliance_type: washer
     room_id: laundry
-    # Native integration (LG ThinQ / SmartThings):
+    # LG ThinQ generally uses sensor.washer_current_status. Replace with
+    # the entity ID in your installation. Use only available sensors.
     state_entity: sensor.washer_run_state
     cycle_entity: sensor.washer_current_course
     remaining_time_entity: sensor.washer_remaining_time
-    door_entity: binary_sensor.washer_door_lock
+    total_time_entity: sensor.washer_total_time
+    # Optional. A door lock sensor cannot tell whether the door is open.
+    # door_entity: binary_sensor.washer_door
+    # progress_entity: sensor.washer_progress
+    # Native LG Start needs the matching operation selector and Remote Start.
+    # For other integrations, opt into separate explicit buttons below.
+    # operation_entity: select.washer_operation_mode
+    # remote_start_entity: binary_sensor.washer_remote_start
+    # start_entity: button.washer_start
+    # pause_entity: button.washer_pause
+    # resume_entity: button.washer_start
     # Optional smart-plug fallback (used if native state_entity is unavailable):
     power_entity: sensor.washer_plug_power
     running_power_threshold_w: 15.0
@@ -209,7 +231,12 @@ appliances:
     state_entity: sensor.dryer_run_state
     cycle_entity: sensor.dryer_current_course
     remaining_time_entity: sensor.dryer_remaining_time
-    door_entity: binary_sensor.dryer_door
+    total_time_entity: sensor.dryer_total_time
+    # door_entity: binary_sensor.dryer_door
+    # operation_entity: select.dryer_operation_mode
+    # remote_start_entity: binary_sensor.dryer_remote_start
+    # start_entity: button.dryer_start
+    # pause_entity: button.dryer_pause
     power_entity: sensor.dryer_plug_power
     running_power_threshold_w: 20.0
 
@@ -219,6 +246,7 @@ appliances:
 network:
   isp_name: Home Fiber
   public_ip_entity: sensor.router_wan_ip
+  # Manual speed tests request an update on this Speedtest.net sensor.
   download_mbps_entity: sensor.speedtest_download
   upload_mbps_entity: sensor.speedtest_upload
   ping_ms_entity: sensor.speedtest_ping

@@ -20,8 +20,7 @@ const HIGHLIGHT_STYLES: Record<GlassHighlight, string> = {
     "border-emerald-500/40 dark:border-emerald-400/35 ring-1 ring-emerald-500/15 bg-gradient-to-br from-emerald-500/[0.07] via-transparent to-transparent",
   amber:
     "border-amber-500/40 dark:border-amber-400/35 ring-1 ring-amber-500/15 bg-gradient-to-br from-amber-500/[0.08] via-transparent to-transparent",
-  rose:
-    "border-rose-500/45 dark:border-rose-400/40 ring-1 ring-rose-500/20 bg-gradient-to-br from-rose-500/[0.09] via-transparent to-transparent",
+  rose: "border-rose-500/45 dark:border-rose-400/40 ring-1 ring-rose-500/20 bg-gradient-to-br from-rose-500/[0.09] via-transparent to-transparent",
   indigo:
     "border-indigo-500/40 dark:border-indigo-400/35 ring-1 ring-indigo-500/15 bg-gradient-to-br from-indigo-500/[0.08] via-transparent to-transparent",
 };
@@ -63,7 +62,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
           : undefined
       }
       className={[
-        "rounded-2xl bg-white/80 dark:bg-slate-900/65 backdrop-blur-xl border shadow-glass-light dark:shadow-glass transition-all duration-150",
+        "rounded-2xl bg-white dark:bg-slate-900 border shadow-sm transition-all duration-150",
         HIGHLIGHT_STYLES[highlight],
         PADDING_STYLES[padding],
         interactive
@@ -89,9 +88,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
                 </h3>
               )}
               {subtitle && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {subtitle}
-                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">{subtitle}</p>
               )}
             </div>
           </div>

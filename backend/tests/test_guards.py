@@ -11,6 +11,7 @@ import yaml
 from backend.config import Settings
 from backend.security import (
     hash_pin,
+    hash_secret,
     is_allowed_ws_origin,
     mask_ip,
     verify_pin,
@@ -44,10 +45,10 @@ class TestPinVerification:
         assert digest == digest.lower()
         assert digest == expected
 
-    def test_verify_pin_with_configured_sha256_in_ha_mode(self) -> None:
+    def test_verify_pin_with_configured_scrypt_in_ha_mode(self) -> None:
         settings = _make_settings(
             dashboard_mode="ha",
-            security_pin_sha256=hash_pin("8420"),
+            security_pin_hash=hash_secret("8420"),
             demo_pin="1234",
         )
         assert verify_pin(settings, "8420") is True
@@ -57,12 +58,12 @@ class TestPinVerification:
         assert verify_pin(settings, "") is False
         assert verify_pin(settings, None) is False
 
-    def test_verify_pin_sha256_case_insensitive_config(self) -> None:
+    def test_reject_legacy_pin_in_ha_mode(self) -> None:
         settings = _make_settings(
             dashboard_mode="ha",
             security_pin_sha256=hash_pin("9876").upper(),
         )
-        assert verify_pin(settings, "9876") is True
+        assert verify_pin(settings, "9876") is False
 
     def test_demo_pin_fallback_only_in_demo_mode(self) -> None:
         demo_settings = _make_settings(
@@ -128,12 +129,12 @@ class TestSensitiveActionGuardrails:
             pin="1234",
         )
         assert ok is False
-        assert "SECURITY_PIN_SHA256" in reason
+        assert "SECURITY_PIN_HASH" in reason
 
     def test_accepts_confirmed_with_valid_pin(self) -> None:
         settings = _make_settings(
             dashboard_mode="ha",
-            security_pin_sha256=hash_pin("4321"),
+            security_pin_hash=hash_secret("4321"),
         )
         ok, reason = verify_sensitive_action(
             settings,
@@ -153,10 +154,10 @@ class TestWebSocketOriginValidation:
         assert is_allowed_ws_origin("http://localhost:5173/", allowed) is True
         assert is_allowed_ws_origin("HTTP://LOCALHOST:8420", allowed) is True
 
-    def test_allows_absent_origin_for_non_browser_clients(self) -> None:
+    def test_blocks_absent_origin(self) -> None:
         allowed = _make_settings().allowed_origins_list()
-        assert is_allowed_ws_origin(None, allowed) is True
-        assert is_allowed_ws_origin("", allowed) is True
+        assert is_allowed_ws_origin(None, allowed) is False
+        assert is_allowed_ws_origin("", allowed) is False
 
     def test_blocks_evil_cross_origin(self) -> None:
         allowed = _make_settings().allowed_origins_list()
@@ -164,9 +165,9 @@ class TestWebSocketOriginValidation:
         assert is_allowed_ws_origin("http://localhost.evil.example.com:8420", allowed) is False
         assert is_allowed_ws_origin("http://10.0.0.50:8420", allowed) is False
 
-    def test_empty_allowlist_permits_only_localhost(self) -> None:
-        assert is_allowed_ws_origin("http://localhost:9999", []) is True
-        assert is_allowed_ws_origin("http://127.0.0.1:9999", []) is True
+    def test_empty_allowlist_fails_closed(self) -> None:
+        assert is_allowed_ws_origin("http://localhost:9999", []) is False
+        assert is_allowed_ws_origin("http://127.0.0.1:9999", []) is False
         assert is_allowed_ws_origin("https://evil.example.com", []) is False
 
 

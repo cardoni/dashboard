@@ -11,11 +11,12 @@ export interface RoomSummary {
   humidity_pct: number | null;
   lights_on: number;
   lights_total: number;
-  occupancy: boolean;
+  occupancy: boolean | null;
   media_playing: boolean;
 }
 
 export type AlarmState =
+  | "unavailable"
   | "disarmed"
   | "armed_home"
   | "armed_away"
@@ -30,7 +31,7 @@ export interface SecuritySensor {
   sensor_type: "contact" | "motion" | "glass_break" | "smoke" | "flood" | "tamper";
   state: "closed" | "open" | "clear" | "detected" | "triggered" | "unavailable";
   battery_pct: number | null;
-  last_changed: string;
+  last_changed: string | null;
 }
 
 export interface SecurityCamera {
@@ -40,6 +41,7 @@ export interface SecurityCamera {
   status: "online" | "offline" | "recording";
   last_motion: string | null;
   last_event_summary: string | null;
+  snapshot_source?: "camera" | "ring_recording";
   snapshot_url: string | null;
   battery_pct: number | null;
 }
@@ -57,7 +59,7 @@ export interface SecuritySystem {
   state: AlarmState;
   delay_seconds_remaining: number;
   changed_by: string | null;
-  last_changed: string;
+  last_changed: string | null;
   pin_required_for_disarm: boolean;
   sensors: SecuritySensor[];
   cameras: SecurityCamera[];
@@ -78,14 +80,17 @@ export interface Thermostat {
   name: string;
   room_id: string;
   current_temp_f: number;
-  target_temp_f: number;
+  target_temp_f: number | null;
   target_temp_low_f: number | null;
   target_temp_high_f: number | null;
   humidity_pct: number | null;
   hvac_mode: HvacMode;
-  hvac_action: HvacAction;
-  preset_mode: "home" | "away" | "sleep" | "eco";
-  fan_mode: "auto" | "on" | "circulate";
+  hvac_action: HvacAction | null;
+  hvac_modes?: HvacMode[] | null;
+  preset_modes?: ("home" | "away" | "sleep" | "eco")[] | null;
+  fan_modes?: ("auto" | "on" | "circulate")[] | null;
+  preset_mode: "home" | "away" | "sleep" | "eco" | null;
+  fan_mode: "auto" | "on" | "circulate" | null;
   min_temp_f: number;
   max_temp_f: number;
   history_24h: HistoryPoint[];
@@ -108,6 +113,7 @@ export interface ClimateState {
 }
 
 export interface LightEntity {
+  online?: boolean;
   id: string;
   name: string;
   room_id: string;
@@ -118,10 +124,13 @@ export interface LightEntity {
   max_kelvin: number;
   supports_dimming: boolean;
   supports_color_temp: boolean;
+  supports_color?: boolean;
+  rgb_color?: [number, number, number] | null;
   power_w: number | null;
 }
 
 export interface SceneEntity {
+  online?: boolean;
   id: string;
   name: string;
   icon: string;
@@ -130,11 +139,13 @@ export interface SceneEntity {
 }
 
 export interface MediaPlayer {
+  supported_actions?: string[] | null;
+  online?: boolean;
   id: string;
   name: string;
   room_id: string;
   state: "playing" | "paused" | "idle" | "off" | "buffering";
-  volume_pct: number;
+  volume_pct: number | null;
   is_muted: boolean;
   media_title: string | null;
   media_artist: string | null;
@@ -150,9 +161,13 @@ export interface MediaPlayer {
   ecosystem: "sonos" | "airplay" | "music_assistant" | "chromecast" | "generic";
 }
 
-export type ApplianceStatus = "idle" | "running" | "paused" | "done" | "error";
+export type ApplianceStatus = "idle" | "running" | "paused" | "done" | "error" | "unavailable";
 
 export interface Appliance {
+  remote_start_enabled?: boolean | null;
+  start_configured?: boolean;
+  powered_off?: boolean;
+  supported_actions?: string[] | null;
   id: string;
   name: string;
   appliance_type: "washer" | "dryer" | "dishwasher";
@@ -161,10 +176,10 @@ export interface Appliance {
   cycle_name: string | null;
   phase: string | null;
   phases: string[];
-  progress_pct: number;
-  remaining_minutes: number;
-  door_open: boolean;
-  power_w: number;
+  progress_pct: number | null;
+  remaining_minutes: number | null;
+  door_open: boolean | null;
+  power_w: number | null;
   completed_at: string | null;
 }
 
@@ -177,17 +192,18 @@ export interface ProbeTarget {
 }
 
 export interface NetworkStatus {
-  wan_online: boolean;
+  wan_online: boolean | null;
   isp_name: string;
   public_ip_masked: string;
-  download_mbps: number;
-  upload_mbps: number;
-  latency_ms: number;
-  jitter_ms: number;
-  packet_loss_pct: number;
+  download_mbps: number | null;
+  upload_mbps: number | null;
+  latency_ms: number | null;
+  jitter_ms: number | null;
+  packet_loss_pct: number | null;
+  supports_speedtest?: boolean;
   dns_blocked_pct: number | null;
-  connected_clients: number;
-  uptime_pct_24h: number;
+  connected_clients: number | null;
+  uptime_pct_24h: number | null;
   probes: ProbeTarget[];
   latency_history: HistoryPoint[];
   last_speedtest: string | null;
@@ -216,7 +232,7 @@ export interface IoTDevice {
   battery_pct: number | null;
   online: boolean;
   power_w: number | null;
-  last_seen: string;
+  last_seen: string | null;
 }
 
 export interface ActivityEvent {
@@ -245,6 +261,7 @@ export interface DashboardSnapshot {
   security: SecuritySystem;
   climate: ClimateState;
   lights: LightEntity[];
+  light_zones?: { id: string; name: string; light_ids: string[] }[];
   scenes: SceneEntity[];
   media_players: MediaPlayer[];
   appliances: Appliance[];

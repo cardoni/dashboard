@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from backend.models import ActivityEvent, HistoryPoint
@@ -35,7 +35,9 @@ class TelemetryStore:
         self._lock = threading.Lock()
 
         if self._db_path != ":memory:":
-            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            Path(self._db_path).touch(mode=0o600, exist_ok=True)
+            Path(self._db_path).chmod(0o600)
 
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -166,6 +168,25 @@ class TelemetryStore:
             )
             for row in rows
         ]
+
+    def wan_uptime(self) -> float | None:
+        since = _to_iso_utc(datetime.now(UTC) - timedelta(hours=24))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT ROUND(AVG(value)*100, 2) FROM metric_samples WHERE series='wan_online' AND ts>=?",
+                (since,),
+            ).fetchone()
+            return row[0]
+
+    def prune(self) -> None:
+        now = datetime.now(UTC)
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM metric_samples WHERE ts < ?", (_to_iso_utc(now - timedelta(days=2)),)
+            )
+            self._conn.execute(
+                "DELETE FROM audit_events WHERE ts < ?", (_to_iso_utc(now - timedelta(days=30)),)
+            )
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""

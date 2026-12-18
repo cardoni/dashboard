@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  CommandResult,
-  DashboardSnapshot,
-  HvacMode,
-} from "../types/dashboard";
+import type { CommandResult, DashboardSnapshot, HvacMode } from "../types/dashboard";
 
 export type AlarmAction = "disarm" | "arm_home" | "arm_away";
 
@@ -14,6 +10,8 @@ export interface AlarmCommandOptions {
 
 export interface ThermostatCommandPayload {
   target_temp_f?: number;
+  target_temp_low_f?: number;
+  target_temp_high_f?: number;
   hvac_mode?: HvacMode;
   preset_mode?: "home" | "away" | "sleep" | "eco";
   fan_mode?: "auto" | "on" | "circulate";
@@ -23,6 +21,7 @@ export interface LightCommandPayload {
   is_on?: boolean;
   brightness_pct?: number;
   color_temp_k?: number;
+  rgb_color?: [number, number, number];
 }
 
 export interface MediaCommandPayload {
@@ -46,7 +45,7 @@ export interface DeviceCommandPayload {
   confirmed?: boolean;
 }
 
-export type ApplianceAction = "start" | "pause" | "resume" | "cancel" | "acknowledge" | string;
+export type ApplianceAction = "start" | "pause" | "resume" | "reset" | "acknowledge";
 
 export interface DashboardToast {
   id: number;
@@ -54,17 +53,28 @@ export interface DashboardToast {
   message: string;
 }
 
-const API_BASE = "";
+export const publicPreview = import.meta.env.MODE === "showcase";
+
+class SignInRequired extends Error {}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${url}`, {
+  if (publicPreview) {
+    const { previewRequest } = await import("./preview");
+    return (await previewRequest(url, init)) as T;
+  }
+  const response = await fetch(url, {
+    ...init,
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(
+      url.endsWith("/speedtest") ? 95000 : url.startsWith("/api/connections/") ? 50000 : 15000,
+    ),
     headers: {
       "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
+      "X-Dashboard": "1",
     },
-    ...init,
   });
-
+  if (response.status === 401 && url !== "/api/session") throw new SignInRequired();
   const text = await response.text();
   let parsed: unknown = null;
   if (text) {
@@ -85,7 +95,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(detail);
   }
 
+  if (!parsed) throw new Error("Invalid dashboard response.");
   return parsed as T;
+}
+
+export interface Review {
+  names: string[];
+  revision: string;
 }
 
 export const api = {
@@ -93,10 +109,7 @@ export const api = {
     return requestJson<DashboardSnapshot>("/api/snapshot", { method: "GET" });
   },
 
-  controlAlarm(
-    action: AlarmAction,
-    opts?: AlarmCommandOptions
-  ): Promise<CommandResult> {
+  controlAlarm(action: AlarmAction, opts?: AlarmCommandOptions): Promise<CommandResult> {
     return requestJson<CommandResult>("/api/security/alarm", {
       method: "POST",
       body: JSON.stringify({
@@ -107,17 +120,11 @@ export const api = {
     });
   },
 
-  controlThermostat(
-    id: string,
-    cmd: ThermostatCommandPayload
-  ): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/climate/thermostats/${encodeURIComponent(id)}`,
-      {
-        method: "POST",
-        body: JSON.stringify(cmd),
-      }
-    );
+  controlThermostat(id: string, cmd: ThermostatCommandPayload): Promise<CommandResult> {
+    return requestJson<CommandResult>(`/api/climate/thermostats/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: JSON.stringify(cmd),
+    });
   },
 
   controlLight(id: string, cmd: LightCommandPayload): Promise<CommandResult> {
@@ -127,21 +134,14 @@ export const api = {
     });
   },
 
-  controlRoomLights(
-    roomId: string,
-    isOn: boolean,
-    brightnessPct?: number
-  ): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/rooms/${encodeURIComponent(roomId)}/lights`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          is_on: isOn,
-          ...(brightnessPct !== undefined ? { brightness_pct: brightnessPct } : {}),
-        }),
-      }
-    );
+  controlRoomLights(roomId: string, isOn: boolean, brightnessPct?: number): Promise<CommandResult> {
+    return requestJson<CommandResult>(`/api/rooms/${encodeURIComponent(roomId)}/lights`, {
+      method: "POST",
+      body: JSON.stringify({
+        is_on: isOn,
+        ...(brightnessPct !== undefined ? { brightness_pct: brightnessPct } : {}),
+      }),
+    });
   },
 
   allLightsOff(): Promise<CommandResult> {
@@ -150,32 +150,21 @@ export const api = {
     });
   },
 
-  activateScene(sceneId: string): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/activate`,
-      {
-        method: "POST",
-      }
-    );
+  activateScene(sceneId: string, pin?: string, confirmed?: boolean): Promise<CommandResult> {
+    return requestJson<CommandResult>(`/api/scenes/${encodeURIComponent(sceneId)}/activate`, {
+      method: "POST",
+      body: JSON.stringify({ pin, confirmed }),
+    });
   },
 
-  controlMedia(
-    playerId: string,
-    cmd: MediaCommandPayload
-  ): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/media/${encodeURIComponent(playerId)}`,
-      {
-        method: "POST",
-        body: JSON.stringify(cmd),
-      }
-    );
+  controlMedia(playerId: string, cmd: MediaCommandPayload): Promise<CommandResult> {
+    return requestJson<CommandResult>(`/api/media/${encodeURIComponent(playerId)}/control`, {
+      method: "POST",
+      body: JSON.stringify(cmd),
+    });
   },
 
-  setMediaGroup(
-    leaderId: string,
-    memberIds: string[]
-  ): Promise<CommandResult> {
+  setMediaGroup(leaderId: string, memberIds: string[]): Promise<CommandResult> {
     return requestJson<CommandResult>("/api/media/group", {
       method: "POST",
       body: JSON.stringify({
@@ -187,31 +176,40 @@ export const api = {
 
   controlAppliance(
     applianceId: string,
-    action: ApplianceAction
+    action: ApplianceAction,
+    pin?: string,
+    confirmed?: boolean,
   ): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/appliances/${encodeURIComponent(applianceId)}/${encodeURIComponent(action)}`,
-      {
-        method: "POST",
-      }
-    );
+    return requestJson<CommandResult>(`/api/appliances/${encodeURIComponent(applianceId)}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action, pin, confirmed }),
+    });
   },
 
-  controlDevice(
-    deviceId: string,
-    cmd: DeviceCommandPayload
-  ): Promise<CommandResult> {
-    return requestJson<CommandResult>(
-      `/api/devices/${encodeURIComponent(deviceId)}`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          action: cmd.action,
-          pin: cmd.pin ?? null,
-          confirmed: cmd.confirmed ?? false,
-        }),
-      }
-    );
+  controlDevice(deviceId: string, cmd: DeviceCommandPayload): Promise<CommandResult> {
+    return requestJson<CommandResult>(`/api/devices/${encodeURIComponent(deviceId)}/control`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: cmd.action,
+        pin: cmd.pin ?? null,
+        confirmed: cmd.confirmed ?? false,
+      }),
+    });
+  },
+
+  checkConnections(): Promise<Review> {
+    return requestJson("/api/connections/check", { method: "POST" });
+  },
+
+  importConnections(revision: string, pin?: string, confirmed?: boolean): Promise<CommandResult> {
+    return requestJson("/api/connections/import", {
+      method: "POST",
+      body: JSON.stringify({ revision, pin, confirmed }),
+    });
+  },
+
+  probeNetwork(): Promise<CommandResult> {
+    return requestJson("/api/network/probe", { method: "POST" });
   },
 
   runSpeedtest(): Promise<CommandResult> {
@@ -222,42 +220,25 @@ export const api = {
 };
 
 export interface DashboardActions {
-  controlAlarm: (
-    action: AlarmAction,
-    opts?: AlarmCommandOptions
-  ) => Promise<CommandResult>;
-  controlThermostat: (
-    id: string,
-    cmd: ThermostatCommandPayload
-  ) => Promise<CommandResult>;
-  controlLight: (
-    id: string,
-    cmd: LightCommandPayload
-  ) => Promise<CommandResult>;
-  controlRoomLights: (
-    roomId: string,
-    isOn: boolean,
-    brightnessPct?: number
-  ) => Promise<CommandResult>;
+  controlAlarm: (action: AlarmAction, opts?: AlarmCommandOptions) => Promise<CommandResult>;
+  controlThermostat: (id: string, cmd: ThermostatCommandPayload) => Promise<CommandResult>;
+  controlLight: (id: string, cmd: LightCommandPayload) => Promise<CommandResult>;
+  controlRoomLights: (roomId: string, isOn: boolean, brightnessPct?: number) => Promise<CommandResult>;
   allLightsOff: () => Promise<CommandResult>;
-  activateScene: (sceneId: string) => Promise<CommandResult>;
-  controlMedia: (
-    playerId: string,
-    cmd: MediaCommandPayload
-  ) => Promise<CommandResult>;
-  setMediaGroup: (
-    leaderId: string,
-    memberIds: string[]
-  ) => Promise<CommandResult>;
+  activateScene: (sceneId: string, pin?: string, confirmed?: boolean) => Promise<CommandResult>;
+  controlMedia: (playerId: string, cmd: MediaCommandPayload) => Promise<CommandResult>;
+  setMediaGroup: (leaderId: string, memberIds: string[]) => Promise<CommandResult>;
   controlAppliance: (
     applianceId: string,
-    action: ApplianceAction
+    action: ApplianceAction,
+    pin?: string,
+    confirmed?: boolean,
   ) => Promise<CommandResult>;
-  controlDevice: (
-    deviceId: string,
-    cmd: DeviceCommandPayload
-  ) => Promise<CommandResult>;
+  controlDevice: (deviceId: string, cmd: DeviceCommandPayload) => Promise<CommandResult>;
   runSpeedtest: () => Promise<CommandResult>;
+  probeNetwork?: () => Promise<CommandResult>;
+  checkConnections?: () => Promise<Review>;
+  importConnections?: typeof api.importConnections;
 }
 
 export interface UseDashboardReturn {
@@ -268,6 +249,9 @@ export interface UseDashboardReturn {
   lastToast: DashboardToast | null;
   clearToast: () => void;
   refresh: () => Promise<void>;
+  locked: boolean;
+  login: (password: string) => Promise<void>;
+  logout: () => Promise<void>;
   actions: DashboardActions;
 }
 
@@ -328,110 +312,128 @@ export function useDashboard(): UseDashboardReturn {
     }, 4000);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const [locked, setLocked] = useState(false);
+  const epoch = useRef(0);
+  const lock = useCallback(() => {
+    epoch.current++;
+    connectedRef.current = false;
+    setLocked(true);
+    setSnapshot(null);
+    setError(null);
+    setConnected(false);
+    clearToast();
+  }, [clearToast]);
+
+  const login = async (password: string) => {
+    await requestJson("/api/session", { method: "POST", body: JSON.stringify({ password }) });
+    setError(null);
+    setLoading(true);
+    setLocked(false);
+  };
+
+  const logout = async () => {
+    lock();
     try {
-      const data = await api.getSnapshot();
-      setSnapshot(data);
-      setError(null);
+      await requestJson("/api/logout", { method: "POST" });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to load dashboard state";
-      setError(msg);
-    } finally {
-      setLoading(false);
+      if (!(err instanceof SignInRequired))
+        setError("Couldn’t end the server session. Clear site data on this browser before leaving.");
     }
+  };
+
+  const accept = useCallback((next: DashboardSnapshot) => {
+    setSnapshot((prev) => (prev && prev.generated_at > next.generated_at ? prev : next));
+    setError(null);
+    setLoading(false);
   }, []);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const refresh = useCallback(async () => {
+    const at = epoch.current;
+    try {
+      const next = await api.getSnapshot();
+      if (epoch.current !== at) return;
+      if (!isSnapshotPayload(next)) throw new Error("Invalid dashboard response.");
+      accept(next);
+    } catch (err) {
+      if (epoch.current !== at) return;
+      if (err instanceof SignInRequired) lock();
+      else setError("Can’t reach the dashboard. Check the connection.");
+    } finally {
+      if (epoch.current === at) setLoading(false);
+    }
+  }, [accept, lock]);
 
   useEffect(() => {
+    if (locked) return;
+    const at = epoch.current;
     let ws: WebSocket | null = null;
-    let reconnectTimer: number | null = null;
+    let reconnectTimer = 0;
     let attempt = 0;
-    let unmounted = false;
+    let lastFrame = 0;
 
     const connect = () => {
-      if (unmounted || typeof window === "undefined" || typeof WebSocket === "undefined") {
-        return;
-      }
-
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
-
+      if (epoch.current !== at || publicPreview || typeof WebSocket === "undefined") return;
       try {
-        ws = new WebSocket(wsUrl);
-      } catch {
-        scheduleReconnect();
-        return;
-      }
-
-      ws.onopen = () => {
-        if (unmounted) return;
-        attempt = 0;
-        connectedRef.current = true;
-        setConnected(true);
-        setError(null);
-      };
-
-      ws.onmessage = (event) => {
-        if (unmounted) return;
-        try {
-          const parsed = JSON.parse(String(event.data));
-          const nextSnapshot = extractSnapshot(parsed);
-          if (nextSnapshot) {
-            setSnapshot(nextSnapshot);
-            setLoading(false);
-            setError(null);
+        const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+        const stream = new WebSocket(protocol + "//" + location.host + "/ws");
+        ws = stream;
+        lastFrame = Date.now();
+        stream.onmessage = (event) => {
+          if (epoch.current !== at || stream !== ws) return;
+          try {
+            const next = extractSnapshot(JSON.parse(String(event.data)));
+            if (!next) return;
+            lastFrame = Date.now();
+            attempt = 0;
+            connectedRef.current = true;
+            setConnected(true);
+            accept(next);
+          } catch {
+            stream.close();
           }
-        } catch {
-          // Ignore non-JSON keepalive pings
-        }
-      };
-
-      ws.onerror = () => {
-        // onclose handles reconnect backoff
-      };
-
-      ws.onclose = () => {
-        if (unmounted) return;
-        connectedRef.current = false;
-        setConnected(false);
-        scheduleReconnect();
-      };
+        };
+        stream.onclose = () => {
+          if (epoch.current !== at) return;
+          connectedRef.current = false;
+          setConnected(false);
+          void refresh();
+          retry();
+        };
+      } catch {
+        retry();
+      }
     };
-
-    const scheduleReconnect = () => {
-      if (unmounted) return;
-      const delayMs = Math.min(1000 * 2 ** attempt, 15000);
-      attempt += 1;
-      reconnectTimer = window.setTimeout(connect, delayMs);
+    const retry = () => {
+      reconnectTimer = window.setTimeout(connect, Math.min(1000 * 2 ** attempt++, 15000));
     };
-
-    connect();
-
+    void refresh().then(connect);
+    const check = () => {
+      if (document.hidden || epoch.current !== at) return;
+      if (publicPreview || !connectedRef.current) void refresh();
+      if (ws && Date.now() - lastFrame > 45000) ws.close();
+      else if (ws?.readyState === WebSocket.OPEN) ws.send("ping");
+    };
+    const interval = window.setInterval(check, publicPreview ? 3000 : 15000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
     return () => {
-      unmounted = true;
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-      }
-      if (toastTimer.current !== null) {
-        window.clearTimeout(toastTimer.current);
-      }
-      if (ws) {
-        ws.onopen = null;
-        ws.onmessage = null;
-        ws.onerror = null;
-        ws.onclose = null;
-        ws.close();
-      }
+      epoch.current++;
+      connectedRef.current = false;
+      window.clearTimeout(reconnectTimer);
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+      ws?.close();
     };
-  }, []);
+  }, [accept, locked, refresh]);
 
   const runAction = useCallback(
     async (fn: () => Promise<CommandResult>): Promise<CommandResult> => {
+      const at = epoch.current;
       try {
         const result = await fn();
+        if (at !== epoch.current) return result;
         if (result.message) {
           pushToast(result.ok, result.message);
         }
@@ -440,39 +442,55 @@ export function useDashboard(): UseDashboardReturn {
         }
         return result;
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Command failed";
+        if (err instanceof SignInRequired || epoch.current !== at) {
+          if (epoch.current === at) lock();
+          return { ok: false, message: "Session ended." };
+        }
+        const message =
+          err instanceof TypeError || err instanceof DOMException
+            ? "No reply. Check the device before trying again."
+            : err instanceof Error
+              ? err.message
+              : "Command failed";
         pushToast(false, message);
         return { ok: false, message };
       }
     },
-    [pushToast, refresh]
+    [pushToast, refresh, lock],
   );
 
   const actions = useMemo<DashboardActions>(
     () => ({
-      controlAlarm: (action, opts) =>
-        runAction(() => api.controlAlarm(action, opts)),
-      controlThermostat: (id, cmd) =>
-        runAction(() => api.controlThermostat(id, cmd)),
+      controlAlarm: (action, opts) => runAction(() => api.controlAlarm(action, opts)),
+      controlThermostat: (id, cmd) => runAction(() => api.controlThermostat(id, cmd)),
       controlLight: (id, cmd) => runAction(() => api.controlLight(id, cmd)),
       controlRoomLights: (roomId, isOn, brightnessPct) =>
         runAction(() => api.controlRoomLights(roomId, isOn, brightnessPct)),
       allLightsOff: () => runAction(() => api.allLightsOff()),
-      activateScene: (sceneId) => runAction(() => api.activateScene(sceneId)),
-      controlMedia: (playerId, cmd) =>
-        runAction(() => api.controlMedia(playerId, cmd)),
-      setMediaGroup: (leaderId, memberIds) =>
-        runAction(() => api.setMediaGroup(leaderId, memberIds)),
-      controlAppliance: (applianceId, action) =>
-        runAction(() => api.controlAppliance(applianceId, action)),
-      controlDevice: (deviceId, cmd) =>
-        runAction(() => api.controlDevice(deviceId, cmd)),
+      activateScene: (...args) => runAction(() => api.activateScene(...args)),
+      controlMedia: (playerId, cmd) => runAction(() => api.controlMedia(playerId, cmd)),
+      setMediaGroup: (leaderId, memberIds) => runAction(() => api.setMediaGroup(leaderId, memberIds)),
+      controlAppliance: (...args) => runAction(() => api.controlAppliance(...args)),
+      controlDevice: (deviceId, cmd) => runAction(() => api.controlDevice(deviceId, cmd)),
+      checkConnections: async () => {
+        try {
+          return await api.checkConnections();
+        } catch (err) {
+          if (err instanceof SignInRequired) lock();
+          throw err;
+        }
+      },
+      importConnections: (...args) => runAction(() => api.importConnections(...args)),
+      probeNetwork: () => runAction(api.probeNetwork),
       runSpeedtest: () => runAction(() => api.runSpeedtest()),
     }),
-    [runAction]
+    [runAction, lock],
   );
 
   return {
+    locked,
+    login,
+    logout,
     snapshot,
     connected,
     loading,

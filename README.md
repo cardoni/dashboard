@@ -1,139 +1,61 @@
-# Cardoni Home Dashboard
+# Cardoni Home
 
-A bespoke, local-first home dashboard and IoT command center built for a dedicated **Mac mini** with **Home Assistant** as the device layer. Designed for glanceable wall-tablet kiosks, fast mobile control, and strict local security—with a zero-dependency **Demo Mode** so you can explore the full experience in 60 seconds.
+A private, single-household dashboard for Home Assistant, with a separate static demo for Vercel. The live dashboard runs on the Mac. It uses a local account, receives state updates over WebSocket, and sends commands only to entities in a reviewed mapping.
 
----
+## Run on this Mac
 
-## Features Across 8 Household Domains
+Install Python 3.11+, [uv](https://docs.astral.sh/uv/), Node.js 22.12+ and npm. Install Docker Desktop for a new local Home Assistant instance. From the repository root run
 
-1. **Overview & Kiosk Mode**: At-a-glance home summary with room cards (temperature, humidity, active lights, occupancy, media), priority alerts, quick scenes, and a clean wall-tablet kiosk view.
-2. **Ring Alarm & Security**: Live alarm panel (`disarmed`, `armed_home`, `armed_away`, `arming`, `pending`, `triggered`) with server-side PIN-guarded disarming, contact/motion/smoke/flood sensors, camera status, and optional read-only **`ring-summarizer`** event feed.
-3. **Climate**: Multi-zone thermostat controls (target temperature, HVAC mode, eco/sleep/away presets, fan mode), per-room temperature/humidity sensors, and 24-hour trend history.
-4. **Lights & Scenes**: Room-level and fixture-level toggles, smooth dimming, tunable white color temperature (Kelvin), live wattage where available, and one-tap scenes.
-5. **Multi-Room Music Grouping**: Unified playback, volume/mute, source selection, and speaker group management (leader + members) across Sonos, AirPlay, Music Assistant, and Chromecast.
-6. **Washer & Dryer**: Smart appliance cycle tracking with current phase, progress bar, remaining minutes, door status, live power draw, and completion alerts.
-7. **Internet & Host Monitoring**: WAN online status, multi-target TCP latency probes (`1.1.1.1:443`, `8.8.8.8:443`), latency/jitter/packet loss history, ISP throughput, and Mac mini host health (CPU, memory, disk, uptime, HA latency, mesh VPN status).
-8. **IoT Watchdog**: Unified inventory of locks, garage covers, smart plugs, switches, sensors, and presence entities with confirmation guards, battery warnings, offline detection, and a live activity audit log.
-
----
-
-## Local Install & Quick Start (Demo Mode)
-
-Run the full dashboard locally with the built-in live Home Simulator (`DASHBOARD_MODE=demo`)—no Home Assistant instance required.
-
-### Prerequisites
-
-- **[`uv`](https://docs.astral.sh/uv/)** (recommended—installs locked dependencies from `uv.lock` and manages Python 3.11+ automatically) **or** **Python 3.11+** (`python3.13`, `python3.12`, or `python3.11`)
-- **Node.js 18+** and `npm`
-- **`make`** (optional; manual equivalents are listed under [Local Development, Testing & Linting](#local-development-testing--linting))
-
-### Install & Run
-
-```bash
-make setup   # creates .venv (via uv or Python 3.11+), installs frontend deps, copies .env.example -> .env
-make build   # type-checks and builds frontend/dist
-make run     # starts FastAPI + built SPA on http://127.0.0.1:8420
+```sh
+make setup
+make build
+docker compose up -d homeassistant
 ```
 
-Open **[http://127.0.0.1:8420](http://127.0.0.1:8420)** in your browser.
+Open [Home Assistant](http://127.0.0.1:8123), set up an owner account, and pair your devices. Follow [the pairing guide](docs/live-setup.md) for Hue, LG ThinQ, Ring and account permissions. The pinned Docker image stores Home Assistant configuration in a named volume. Keep backups private. Avoid deleting the volume during upgrades.
 
-- **Demo Security PIN**: `1234` (configured via `DEMO_PIN` in `.env` for demo mode only).
-- **Automatic config & local DB**: The backend automatically loads `.env` via `pydantic-settings` and initializes a local SQLite database at `data/dashboard.db` on startup.
-- All controls (lights, scenes, thermostat, Ring Alarm, speaker grouping, locks, and garage covers) are live and stream real-time updates over WebSocket.
-
----
-
-## Connecting Live Home Assistant (`DASHBOARD_MODE=ha`)
-
-1. Copy `.env.example` to `.env` (already done by `make setup`) and update:
-   ```dotenv
-   DASHBOARD_MODE=ha
-   DASHBOARD_HOST=127.0.0.1
-   DASHBOARD_PORT=8420
-   HA_URL=http://homeassistant.local:8123
-   HA_TOKEN=<your-ha-long-lived-access-token>
-   HOME_CONFIG_PATH=config/home.yaml
-   SECURITY_PIN_SHA256=<sha256-hex-digest-of-your-pin>
-   ```
-2. Copy `config/home.example.yaml` to `config/home.yaml` and map your Home Assistant `entity_id`s to rooms and domains.
-3. Start the server with `make run` (or deploy as a `launchd` LaunchAgent on your Mac mini—see [`docs/mac-mini-setup.md`](docs/mac-mini-setup.md)).
-
----
-
-## Security Principles
-
-- **Zero public port forwards**: The FastAPI BFF binds strictly to `127.0.0.1:8420`; remote access uses a private mesh VPN (Tailscale Serve or WireGuard).
-- **Server-side token custody**: `HA_TOKEN` and `RING_SUMMARIZER_TOKEN` never leave the backend or appear in browser storage or bundles.
-- **PIN & confirmation guards**: Sensitive physical actions (disarming Ring Alarm, unlocking doors, opening garage covers) are enforced server-side against `SECURITY_PIN_SHA256`.
-- **Origin validation & user isolation**: WebSocket and CORS origins are restricted via `DASHBOARD_ALLOWED_ORIGINS`, and production runs under a dedicated non-admin macOS automation user.
-- **No committed secrets**: `.env`, `config/home.yaml`, and `data/*.db` are gitignored.
-
-For full details, see:
-- [`docs/architecture.md`](docs/architecture.md) — System topology, threat model, dual-mode architecture, and UX synthesis.
-- [`docs/mac-mini-setup.md`](docs/mac-mini-setup.md) — Step-by-step Mac mini, HA OS VM, VLAN, `launchd`, and Tailscale Serve runbook.
-
----
-
-## API & WebSocket Summary
-
-The FastAPI backend serves both the built React SPA (`frontend/dist`) and the JSON/WebSocket API on `http://127.0.0.1:8420`:
-
-| Endpoint | Method / Protocol | Purpose |
-| :--- | :--- | :--- |
-| `/api/health` | `GET` | Service liveness, active mode (`demo` / `ha`), and HA connection status |
-| `/api/snapshot` | `GET` | Full typed `DashboardSnapshot` across all 8 domains |
-| `/ws` | `WebSocket` | Real-time state push stream (origin-validated against `DASHBOARD_ALLOWED_ORIGINS`) |
-| `/api/security/alarm` | `POST` | Arm home/away or PIN-guarded disarm (`AlarmCommand`) |
-| `/api/climate/thermostats/{id}` | `POST` | Update target temp, HVAC mode, preset, or fan mode (`ThermostatCommand`) |
-| `/api/lights/{id}` | `POST` | Toggle, dim, or adjust Kelvin color temperature (`LightCommand`) |
-| `/api/rooms/{room_id}/lights` | `POST` | Bulk room lighting control (`RoomLightsCommand`) |
-| `/api/scenes/{id}/activate` | `POST` | Activate a home or room scene |
-| `/api/media/{id}` | `POST` | Playback, volume, mute, and source commands (`MediaCommand`) |
-| `/api/media/group` | `POST` | Update multi-room speaker grouping (`MediaGroupCommand`) |
-| `/api/devices/{id}` | `POST` | Control locks, covers, plugs, and switches with PIN/confirm guards (`DeviceCommand`) |
-| `/api/network/probe` | `POST` | Trigger an on-demand WAN latency probe refresh |
-
----
-
-## Local Development, Testing & Linting
-
-### Hot-Reload Dev Servers
-
-Run the backend and frontend dev servers in two terminals for live hot reload. Vite serves the UI on `127.0.0.1:5173` and proxies `/api` and `/ws` to FastAPI on `127.0.0.1:8420`:
-
-```bash
-# Terminal 1 — FastAPI with --reload on 127.0.0.1:8420
-make dev-backend
-
-# Terminal 2 — Vite dev server on 127.0.0.1:5173
-make dev-frontend
+```sh
+make pair         # one-time local browser setup
+make check-home   # read-only verification
+make run
 ```
 
-Open **[http://127.0.0.1:5173](http://127.0.0.1:5173)** in your browser while developing (use `http://127.0.0.1:8420` only when serving the production bundle built by `make build`).
+Open [the dashboard](http://127.0.0.1:8420). The browser wizard asks you to authorize Home Assistant, review the proposed mapping and set a dashboard password and PIN. It supplies a one-year Home Assistant token with the signed-in account's permissions. Use a dedicated non-admin account where possible. The rapid setup includes lights, Hue scenes, climate and media control, with read-only appliances and cameras. For granular selection, optional physical controls, a different HTTPS Home Assistant origin or an existing token, use `make connect` instead of `make pair`. To add new Ring cameras, LG laundry status or weather, choose **Overview → Connections → Check for new devices** and confirm with the dashboard PIN. For other entities, use `make refresh-home`, review the diff and restart the dashboard.
 
-### Manual Setup (Without `make`)
+`.env.live` and `config/home.yaml` are private. To customize other settings, use `.env` with mode 0600. Process variables take precedence over `.env.live`, then `.env`. The dashboard defaults to simulated mode if no mode is configured. Check the mode indicator before relying on any reading. Use the [Mac setup runbook](docs/mac-mini-setup.md) for a dedicated machine or LaunchAgent.
 
-If you prefer running commands directly instead of using the `Makefile`:
+## Features
 
-```bash
-# Backend environment (with uv, recommended)
-uv sync --extra dev
-# Or with standard Python 3.11+ venv:
-# python3.12 -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install -e ".[dev]"
+| Area | Functions |
+| --- | --- |
+| Overview | Room and floor views, scene shortcuts, alerts, wall display, keyboard search, light and dark themes |
+| Lights | Hue fixtures, room and zone switching, dimming, RGB color, color temperature within reported limits, power where metered and scene activation |
+| Security | Alarm panel and sensors when available, on-demand private camera images, motion events and optional Ring summaries |
+| Laundry | Washer and dryer phase, time, progress, completion alerts and supported, explicitly mapped controls |
+| Climate | Thermostat targets, modes and presets, room readings, outdoor conditions and 24-hour recorder history |
+| Media | Transport, volume, mute, source selection and grouping on compatible players |
+| Network | TCP reachability and latency, sample-based uptime and loss, host metrics and optional Home Assistant speed test sensors |
+| Devices | Locks, covers, switches, battery and availability warnings, activity and command history |
 
-# Frontend dependencies & local env file
-cd frontend && npm install && cd ..
-cp .env.example .env
+Hue rooms and zones can overlap. The dashboard counts each mapped fixture once. Zone controls target only mapped member lights that are currently reachable. Home Assistant determines capabilities. Some providers use cloud services. Ring previews show a frame from the latest available recording through Home Assistant. Open Home Assistant for live video. Native LG Start is opt-in and requires a ready machine, Remote Start and PIN confirmation. The Ring camera integration alone does not provide Ring Alarm. See the [entity template](config/home.example.yaml) for optional mappings.
 
-# Start dev servers (two terminals)
-.venv/bin/uvicorn backend.main:app --reload --host 127.0.0.1 --port 8420
-cd frontend && npm run dev
+## Privacy and public preview
+
+- Run the private service on loopback with one worker. Use a private authenticated HTTPS tunnel for remote access with the exact origin allowlisted. Avoid port forwards. Use a separate browser profile for a shared wall display and sign out when unattended.
+- Live API requests, images and WebSockets need a signed-in session. Secrets remain on the server. Sensitive operations require confirmation and a separate PIN. Sessions expire after eight hours or a service restart.
+- The Vercel build publishes only `frontend/dist-public`. Its synthetic data lives in each tab. Never configure home credentials, a private backend proxy or a home service on Vercel. Run `make public-demo` to build this target.
+- Local demo mode runs a Python simulator in memory. Use `DASHBOARD_MODE=demo make run` after building. Its default demo PIN is `1234`. The public demo always uses the synthetic PIN. No Ring service, host telemetry or WAN probes are needed for either demo.
+
+Review [architecture and limitations](docs/architecture.md) before enabling access. Keep the Mac, Docker, Home Assistant, integrations and dependencies updated.
+
+## Development
+
+```sh
+make dev-backend     # loopback on port 8420
+make dev-frontend    # Vite on port 5173 with same-origin /api and /ws proxies
+make test            # Python and Vitest
+make lint            # Ruff and TypeScript
+make browser-test    # builds and checks both variants in Chrome
 ```
 
-### Tests, Linters & Cleanup
-
-```bash
-make test   # .venv/bin/pytest (backend/tests) + cd frontend && npm run test (vitest)
-make lint   # .venv/bin/ruff check backend + cd frontend && npm run lint (tsc --noEmit)
-make clean  # remove build artifacts and caches (preserves .venv, .env, data/)
-```
+Use demo mode during development. Browser tests start an isolated simulator on port 8459, refuse to reuse an existing server, and never issue physical commands. Use `PW_CHANNEL=chromium` with an installed Playwright Chromium binary if Chrome is unavailable.

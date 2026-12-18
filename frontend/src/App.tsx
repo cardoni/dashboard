@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { ConfirmModal } from "./components/ui/ConfirmModal";
+import { useCommand } from "./components/views/controls";
 import { useDashboard } from "./api/client";
 import type { NavSection } from "./types/dashboard";
 import { AppShell } from "./components/layout/AppShell";
@@ -36,6 +38,9 @@ const LoadingSkeleton: React.FC = () => (
 export const App: React.FC = () => {
   const {
     snapshot,
+    locked,
+    login,
+    logout,
     connected,
     loading,
     error,
@@ -48,17 +53,46 @@ export const App: React.FC = () => {
   const [activeSection, setActiveSection] = useState<NavSection>("overview");
   const [kioskMode, setKioskMode] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return window.localStorage.getItem("home-theme") !== "light";
+    } catch {
+      return true;
+    }
+  });
+  const [sceneId, setSceneId] = useState<string | null>(null);
+  const scene = snapshot?.scenes.find((s) => s.id === sceneId && s.online !== false);
+  const command = useCommand();
+  const [targetId, setTargetId] = useState<string>();
+  const navigate = useCallback((id: NavSection, target?: string) => {
+    setTargetId(target);
+    setActiveSection(id);
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }, []);
+  useEffect(() => {
+    if (locked) {
+      setActiveSection("overview");
+      setSceneId(null);
+      setCommandPaletteOpen(false);
+      setKioskMode(false);
+    }
+  }, [locked]);
   const [retrying, setRetrying] = useState(false);
 
   // Sync Tailwind dark class on <html>
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
+    try {
+      window.localStorage.setItem("home-theme", darkMode ? "dark" : "light");
+    } catch {
+      /* Storage may be disabled on a wall display. */
+    }
   }, [darkMode]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+K toggles CommandPalette, Escape closes overlays
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (locked || document.querySelector("dialog[open]")) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
@@ -72,7 +106,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandPaletteOpen, kioskMode]);
+  }, [commandPaletteOpen, kioskMode, locked]);
 
   const handleToggleDarkMode = useCallback(() => {
     setDarkMode((prev) => !prev);
@@ -91,23 +125,33 @@ export const App: React.FC = () => {
     }
   }, [refresh]);
 
+  if (locked) return <SignIn login={login} notice={error} />;
+
   const renderActiveView = () => {
     if (!snapshot) return null;
     switch (activeSection) {
       case "overview":
+        return <OverviewView snapshot={snapshot} actions={actions} onNavigate={navigate} />;
+      case "security":
         return (
-          <OverviewView
+          <SecurityView
+            key={targetId ?? "all"}
+            initialCameraId={targetId}
             snapshot={snapshot}
             actions={actions}
-            onNavigate={setActiveSection}
           />
         );
-      case "security":
-        return <SecurityView snapshot={snapshot} actions={actions} />;
       case "climate":
         return <ClimateView snapshot={snapshot} actions={actions} />;
       case "lights":
-        return <LightsView snapshot={snapshot} actions={actions} />;
+        return (
+          <LightsView
+            key={targetId ?? "all"}
+            initialRoomId={targetId}
+            snapshot={snapshot}
+            actions={actions}
+          />
+        );
       case "media":
         return <MediaView snapshot={snapshot} actions={actions} />;
       case "appliances":
@@ -115,7 +159,7 @@ export const App: React.FC = () => {
       case "network":
         return <NetworkView snapshot={snapshot} actions={actions} />;
       case "devices":
-        return <DevicesView snapshot={snapshot} actions={actions} />;
+        return <DevicesView onNavigate={navigate} snapshot={snapshot} actions={actions} />;
     }
   };
 
@@ -131,9 +175,10 @@ export const App: React.FC = () => {
   return (
     <>
       <AppShell
+        onLock={() => void logout()}
         snapshot={snapshot}
         activeSection={activeSection}
-        onNavigate={setActiveSection}
+        onNavigate={navigate}
         connected={connected}
         darkMode={darkMode}
         onToggleDarkMode={handleToggleDarkMode}
@@ -160,9 +205,7 @@ export const App: React.FC = () => {
                   onClick={() => void handleRetry()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors disabled:opacity-60"
                 >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${retrying ? "animate-spin" : ""}`}
-                  />
+                  <RefreshCw className={`w-3.5 h-3.5 ${retrying ? "animate-spin" : ""}`} />
                   <span>{retrying ? "Retrying..." : "Retry"}</span>
                 </button>
               </div>
@@ -184,7 +227,8 @@ export const App: React.FC = () => {
                 Unable to Reach Cardoni Home Backend
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm">
-                {error || "The dashboard server is not responding yet. Check that the backend service is running and try again."}
+                {error ||
+                  "The dashboard server is not responding yet. Check that the backend service is running and try again."}
               </p>
               <button
                 type="button"
@@ -192,15 +236,20 @@ export const App: React.FC = () => {
                 onClick={() => void handleRetry()}
                 className="mt-5 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/25 transition-all disabled:opacity-60"
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${retrying ? "animate-spin" : ""}`}
-                />
+                <RefreshCw className={`w-4 h-4 ${retrying ? "animate-spin" : ""}`} />
                 <span>{retrying ? "Reconnecting..." : "Retry Connection"}</span>
               </button>
             </div>
           </GlassCard>
         ) : (
-          renderActiveView()
+          <div key={activeSection} className="view-in">
+            {snapshot.mode === "ha" && !snapshot.host.ha_connected && (
+              <p className="disconnected" role="status">
+                Home Assistant is offline. Readings may be out of date.
+              </p>
+            )}
+            {renderActiveView()}
+          </div>
         )}
       </AppShell>
 
@@ -208,24 +257,85 @@ export const App: React.FC = () => {
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
         snapshot={snapshot}
-        onNavigate={setActiveSection}
-        onToggleLight={(lightId, nextOn) =>
-          actions.controlLight(lightId, { is_on: nextOn })
-        }
-        onActivateScene={actions.activateScene}
+        onNavigate={navigate}
+        onToggleLight={(lightId, nextOn) => actions.controlLight(lightId, { is_on: nextOn })}
+        onActivateScene={(id) => {
+          if (snapshot?.mode === "demo") return actions.activateScene(id);
+          command.clearError();
+          setSceneId(id);
+        }}
         onArmAlarm={(action) => actions.controlAlarm(action)}
         onToggleKiosk={handleToggleKiosk}
         onToggleTheme={handleToggleDarkMode}
       />
 
+      {scene && (
+        <ConfirmModal
+          open
+          requirePin
+          title={scene.name}
+          confirmLabel="Run scene"
+          description={scene.description || "Run this scene in your home?"}
+          loading={command.busy}
+          error={command.error}
+          onCancel={() => setSceneId(null)}
+          onConfirm={async ({ pin, confirmed }) => {
+            if (await command.run(() => actions.activateScene(scene.id, pin, confirmed))) setSceneId(null);
+          }}
+        />
+      )}
       <KioskOverlay
         open={kioskMode}
+        connected={connected}
         snapshot={snapshot}
         onExit={() => setKioskMode(false)}
-        onNavigate={setActiveSection}
+        onNavigate={navigate}
       />
     </>
   );
 };
+
+function SignIn({ login, notice }: { notice: string | null; login: (password: string) => Promise<void> }) {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  return (
+    <main className="sign-in">
+      <form
+        className="surface"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (pending) return;
+          const value = String(new FormData(event.currentTarget).get("password"));
+          event.currentTarget.reset();
+          setPending(true);
+          setError("");
+          try {
+            await login(value);
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Unable to sign in.");
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        <img width={52} height={52} src="/home.svg" alt="" />
+        <h1>Welcome home</h1>
+        {notice && <p role="alert">{notice}</p>}
+        <label htmlFor="secret">Dashboard password</label>
+        <input
+          id="secret"
+          name="password"
+          autoComplete="current-password"
+          type="password"
+          maxLength={256}
+          required
+          autoFocus
+        />
+        {error && <p role="alert">{error}</p>}
+        <button disabled={pending}>{pending ? "Signing in…" : "Sign in"}</button>
+      </form>
+    </main>
+  );
+}
 
 export default App;

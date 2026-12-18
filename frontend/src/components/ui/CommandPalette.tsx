@@ -20,7 +20,7 @@ export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   snapshot: DashboardSnapshot | null;
-  onNavigate: (section: NavSection) => void;
+  onNavigate: (section: NavSection, roomId?: string) => void;
   onToggleLight: (lightId: string, nextOn: boolean) => void | Promise<unknown>;
   onActivateScene: (sceneId: string) => void | Promise<unknown>;
   onArmAlarm: (action: "arm_home" | "arm_away") => void | Promise<unknown>;
@@ -52,8 +52,8 @@ const NAV_COMMANDS: Array<{
   },
   {
     section: "security",
-    label: "Security & Ring Alarm",
-    subtitle: "Alarm controls, sensors & cameras",
+    label: "Security",
+    subtitle: "Ring cameras, sensors & alarm",
     icon: <Shield className="w-4 h-4" />,
   },
   {
@@ -107,13 +107,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setSelectedIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      const sheet = dialog.current;
+      if (sheet?.showModal) sheet.showModal();
+      else sheet?.setAttribute("open", "");
+      inputRef.current?.focus();
+      return () => sheet?.close?.();
     }
   }, [open]);
 
@@ -133,35 +138,60 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     }
 
-    // Security quick arm actions
-    list.push(
-      {
-        id: "sec-arm-home",
-        category: "Security",
-        title: "Arm Ring Alarm — Home",
-        subtitle: "Perimeter sensors active, interior motion bypassed",
-        icon: <Shield className="w-4 h-4 text-emerald-400" />,
-        keywords: "alarm arm home security ring perimeter night",
-        run: () => {
-          void onArmAlarm("arm_home");
+    // Keep live alarm changes in the dedicated security view.
+    if (snapshot?.mode === "demo")
+      list.push(
+        {
+          id: "sec-arm-home",
+          category: "Security",
+          title: "Arm Ring Alarm — Home",
+          subtitle: "Perimeter sensors active, interior motion bypassed",
+          icon: <Shield className="w-4 h-4 text-emerald-400" />,
+          keywords: "alarm arm home security ring perimeter night",
+          run: () => {
+            void onArmAlarm("arm_home");
+          },
         },
-      },
-      {
-        id: "sec-arm-away",
-        category: "Security",
-        title: "Arm Ring Alarm — Away",
-        subtitle: "Full perimeter and interior security",
-        icon: <Shield className="w-4 h-4 text-indigo-400" />,
-        keywords: "alarm arm away security ring leave",
-        run: () => {
-          void onArmAlarm("arm_away");
+        {
+          id: "sec-arm-away",
+          category: "Security",
+          title: "Arm Ring Alarm — Away",
+          subtitle: "Full perimeter and interior security",
+          icon: <Shield className="w-4 h-4 text-indigo-400" />,
+          keywords: "alarm arm away security ring leave",
+          run: () => {
+            void onArmAlarm("arm_away");
+          },
         },
-      }
-    );
+      );
 
+    for (const room of snapshot?.rooms ?? []) {
+      if (!room.lights_total) continue;
+      list.push({
+        id: "room-" + room.id,
+        category: "Navigate",
+        title: room.name,
+        subtitle: [room.floor, "Room lighting"].filter(Boolean).join(" · "),
+        icon: <Lightbulb size={16} />,
+        keywords: "lights area " + room.name,
+        run: () => onNavigate("lights", room.id),
+      });
+    }
+    for (const zone of snapshot?.light_zones ?? []) {
+      list.push({
+        id: zone.id,
+        category: "Navigate",
+        title: zone.name,
+        subtitle: "Hue zone · " + zone.light_ids.length + " lights",
+        icon: <Lightbulb size={16} />,
+        keywords: "lighting area group",
+        run: () => onNavigate("lights", zone.id),
+      });
+    }
     // Scenes
     if (snapshot) {
       for (const scene of snapshot.scenes) {
+        if (scene.online === false) continue;
         list.push({
           id: `scene-${scene.id}`,
           category: "Scene",
@@ -177,19 +207,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
       // Lights
       for (const light of snapshot.lights) {
+        if (light.online === false) continue;
         const nextOn = !light.is_on;
         list.push({
           id: `light-${light.id}`,
           category: "Light",
           title: `${nextOn ? "Turn On" : "Turn Off"} ${light.name}`,
-          subtitle: light.is_on
-            ? `Currently On · ${light.brightness_pct}%`
-            : "Currently Off",
-          icon: (
-            <Lightbulb
-              className={`w-4 h-4 ${light.is_on ? "text-amber-400" : "text-slate-400"}`}
-            />
-          ),
+          subtitle: light.is_on ? `Currently On · ${light.brightness_pct}%` : "Currently Off",
+          icon: <Lightbulb className={`w-4 h-4 ${light.is_on ? "text-amber-400" : "text-slate-400"}`} />,
           keywords: `light toggle lamp ${light.name} ${light.room_id} ${light.is_on ? "on" : "off"}`,
           run: () => {
             void onToggleLight(light.id, nextOn);
@@ -222,15 +247,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     return list;
-  }, [
-    snapshot,
-    onNavigate,
-    onArmAlarm,
-    onActivateScene,
-    onToggleLight,
-    onToggleKiosk,
-    onToggleTheme,
-  ]);
+  }, [snapshot, onNavigate, onArmAlarm, onActivateScene, onToggleLight, onToggleKiosk, onToggleTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -238,7 +255,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const terms = q.split(/\s+/);
     return items
       .filter((item) => {
-        const haystack = `${item.title} ${item.subtitle ?? ""} ${item.category} ${item.keywords}`.toLowerCase();
+        const haystack =
+          `${item.title} ${item.subtitle ?? ""} ${item.category} ${item.keywords}`.toLowerCase();
         return terms.every((t) => haystack.includes(t));
       })
       .slice(0, 16);
@@ -251,22 +269,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || (e.repeat && e.key === "Enter")) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        setSelectedIdx((prev) =>
-          filtered.length === 0 ? 0 : (prev + 1) % filtered.length
-        );
+        setSelectedIdx((prev) => (filtered.length === 0 ? 0 : (prev + 1) % filtered.length));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setSelectedIdx((prev) =>
-          filtered.length === 0
-            ? 0
-            : (prev - 1 + filtered.length) % filtered.length
+          filtered.length === 0 ? 0 : (prev - 1 + filtered.length) % filtered.length,
         );
-      } else if (e.key === "Enter" && filtered[selectedIdx]) {
+      } else if (e.key === "Enter" && e.target === inputRef.current && filtered[selectedIdx]) {
         e.preventDefault();
         filtered[selectedIdx].run();
         onClose();
@@ -276,18 +291,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, filtered, selectedIdx, onClose]);
 
+  useEffect(() => {
+    if (open)
+      document
+        .querySelector('[role="option"][aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [open, selectedIdx]);
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-slate-950/75 backdrop-blur-sm animate-fade-in"
-      role="dialog"
+    <dialog
+      ref={dialog}
+      className="command-sheet fixed inset-0 flex items-start justify-center pt-[12dvh] px-4 bg-transparent animate-fade-in"
       aria-modal="true"
       aria-label="Command palette"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-2xl bg-[var(--card)] border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search input */}
@@ -298,7 +319,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to view, toggle a light, activate a scene, arm alarm..."
+            aria-label="Search commands"
+            placeholder="Search rooms, lights and scenes…"
             className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
           />
           <button
@@ -312,7 +334,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Results */}
-        <div className="max-h-[55vh] overflow-y-auto p-2">
+        <div className="max-h-[55dvh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
               No matching commands for &ldquo;{query}&rdquo;
@@ -332,7 +354,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       }}
                       className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
                         active
-                          ? "bg-indigo-500/15 text-indigo-700 dark:text-indigo-200"
+                          ? "bg-[var(--active)] text-[var(--accent)]"
                           : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
                       }`}
                     >
@@ -341,9 +363,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                           {item.icon}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-sm font-medium truncate">
-                            {item.title}
-                          </div>
+                          <div className="text-sm font-medium truncate">{item.title}</div>
                           {item.subtitle && (
                             <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                               {item.subtitle}
@@ -386,6 +406,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };

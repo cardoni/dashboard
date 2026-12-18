@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 
 export type BubbleAccent = "indigo" | "amber" | "emerald" | "rose" | "sky";
 
@@ -47,30 +47,24 @@ export const BubbleSlider: React.FC<BubbleSliderProps> = ({
   onChange,
   onCommit,
 }) => {
-  const [draft, setDraft] = useState<number>(value);
-  const draggingRef = useRef(false);
-
-  useEffect(() => {
-    if (!draggingRef.current) {
-      setDraft(value);
-    }
-  }, [value]);
-
+  const [draft, setDraft] = useState<number | null>(null);
   const span = Math.max(max - min, 0.0001);
-  const clamped = Math.min(max, Math.max(min, draft));
+  const clamped = Math.min(max, Math.max(min, draft ?? value));
   const pct = ((clamped - min) / span) * 100;
 
   const commitValue = (nextVal: number) => {
-    draggingRef.current = false;
-    onCommit?.(nextVal);
+    if (draft !== null && nextVal !== value && !disabled) onCommit?.(nextVal);
+    setDraft(null);
   };
 
   return (
     <div
       className={[
-        "relative h-12 w-full rounded-full overflow-hidden select-none border transition-colors",
+        "relative focus-within:ring-2 focus-within:ring-amber-400 h-12 w-full rounded-full overflow-hidden select-none border transition-colors",
         "bg-slate-200/70 dark:bg-white/[0.06] border-slate-300/80 dark:border-white/[0.09]",
-        disabled ? "opacity-50 pointer-events-none" : "hover:border-slate-400/80 dark:hover:border-white/[0.18]",
+        disabled
+          ? "opacity-50 pointer-events-none"
+          : "hover:border-slate-400/80 dark:hover:border-white/[0.18]",
         className,
       ]
         .filter(Boolean)
@@ -92,11 +86,7 @@ export const BubbleSlider: React.FC<BubbleSliderProps> = ({
       {/* Foreground content */}
       <div className="relative z-10 h-full px-3.5 flex items-center justify-between gap-2 pointer-events-none">
         <div className="flex items-center gap-2.5 min-w-0">
-          {icon && (
-            <span className="flex-shrink-0 text-slate-700 dark:text-slate-200">
-              {icon}
-            </span>
-          )}
+          {icon && <span className="flex-shrink-0 text-slate-700 dark:text-slate-200">{icon}</span>}
           {label && (
             <span className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
               {label}
@@ -118,9 +108,8 @@ export const BubbleSlider: React.FC<BubbleSliderProps> = ({
         step={step}
         value={clamped}
         disabled={disabled}
-        onPointerDown={() => {
-          draggingRef.current = true;
-        }}
+        onPointerCancel={() => setDraft(null)}
+        onBlur={() => setDraft(null)}
         onChange={(e) => {
           const next = Number(e.target.value);
           setDraft(next);
@@ -129,15 +118,14 @@ export const BubbleSlider: React.FC<BubbleSliderProps> = ({
         onPointerUp={(e) => {
           commitValue(Number((e.target as HTMLInputElement).value));
         }}
-        onTouchEnd={(e) => {
-          commitValue(Number((e.target as HTMLInputElement).value));
-        }}
         onKeyUp={(e) => {
           if (
             e.key === "ArrowLeft" ||
             e.key === "ArrowRight" ||
             e.key === "ArrowUp" ||
             e.key === "ArrowDown" ||
+            e.key === "PageUp" ||
+            e.key === "PageDown" ||
             e.key === "Home" ||
             e.key === "End"
           ) {

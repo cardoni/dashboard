@@ -49,12 +49,8 @@ export const Sparkline: React.FC<SparklineProps> = ({
   const range = maxVal - minVal || 1;
 
   const coords = points.map((pt, idx) => {
-    const x =
-      points.length === 1
-        ? width / 2
-        : padX + (idx / (points.length - 1)) * (width - padX * 2);
-    const y =
-      padY + (1 - (pt.value - minVal) / range) * (height - padY * 2);
+    const x = points.length === 1 ? width / 2 : padX + (idx / (points.length - 1)) * (width - padX * 2);
+    const y = padY + (1 - (pt.value - minVal) / range) * (height - padY * 2);
     return { x, y, value: pt.value };
   });
 
@@ -65,8 +61,7 @@ export const Sparkline: React.FC<SparklineProps> = ({
   const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${height} L ${coords[0].x.toFixed(1)} ${height} Z`;
   const last = coords[coords.length - 1];
 
-  const formatVal = (v: number) =>
-    `${Number.isInteger(v) ? v : v.toFixed(1)}${unit}`;
+  const formatVal = (v: number) => `${Number.isInteger(v) ? v : v.toFixed(1)}${unit}`;
 
   return (
     <div className={`w-full ${className}`}>
@@ -97,7 +92,10 @@ export const Sparkline: React.FC<SparklineProps> = ({
         <circle
           cx={last.x}
           cy={last.y}
-          r="3.2"
+          r="0.01"
+          vectorEffect="non-scaling-stroke"
+          strokeWidth="6"
+          stroke={strokeColor}
           fill={strokeColor}
           className="drop-shadow"
         />

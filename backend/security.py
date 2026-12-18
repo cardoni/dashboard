@@ -4,9 +4,30 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from urllib.parse import urlparse
+import secrets
 
 from backend.config import Settings
+
+
+def _derive(value: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(
+        value.encode(), salt=salt, n=2**15, r=8, p=3, dklen=32, maxmem=64 * 1024 * 1024
+    )
+
+
+def hash_secret(value: str) -> str:
+    salt = secrets.token_bytes(16)
+    return f"scrypt:{salt.hex()}:{_derive(value, salt).hex()}"
+
+
+def matches_secret(value: str, encoded: str) -> bool:
+    try:
+        algorithm, salt, expected = encoded.split(":")
+        if algorithm != "scrypt" or len(salt) != 32 or len(expected) != 64:
+            return False
+        return hmac.compare_digest(_derive(value, bytes.fromhex(salt)), bytes.fromhex(expected))
+    except ValueError:
+        return False
 
 
 def hash_pin(pin: str) -> str:
@@ -15,18 +36,17 @@ def hash_pin(pin: str) -> str:
 
 
 def verify_pin(settings: Settings, pin: str | None) -> bool:
-    """Verify a user-supplied PIN using constant-time comparison.
-
-    Uses `SECURITY_PIN_SHA256` whenever configured (in either `ha` or `demo` mode).
-    Falls back to `DEMO_PIN` ONLY when `dashboard_mode == "demo"` and
-    `security_pin_sha256` is empty. Fails closed otherwise.
-    """
+    """Require a salted scrypt verifier in live mode. Legacy PINs are demo-only."""
     if pin is None:
         return False
     candidate = pin.strip()
     if not candidate:
         return False
 
+    if settings.security_pin_hash:
+        return matches_secret(candidate, settings.security_pin_hash)
+    if settings.dashboard_mode != "demo":
+        return False
     configured_hash = settings.security_pin_sha256.strip().lower()
     if configured_hash:
         return hmac.compare_digest(hash_pin(candidate), configured_hash)
@@ -54,10 +74,10 @@ def verify_sensitive_action(
         return False, f"Explicit confirmation is required to {action_name}."
 
     if require_pin:
-        if settings.dashboard_mode == "ha" and not settings.security_pin_sha256.strip():
+        if settings.dashboard_mode == "ha" and not settings.security_pin_hash:
             return (
                 False,
-                f"SECURITY_PIN_SHA256 must be configured in Home Assistant mode to {action_name}.",
+                f"Set SECURITY_PIN_HASH on the private host to {action_name}.",
             )
         if not pin or not pin.strip():
             return False, f"A security PIN is required to {action_name}."
@@ -70,32 +90,16 @@ def verify_sensitive_action(
 def is_allowed_ws_origin(origin: str | None, allowed_origins: list[str]) -> bool:
     """Validate a WebSocket `Origin` header to prevent cross-site WebSocket hijacking.
 
-    Allows empty/absent origins (non-browser or same-origin native clients),
-    explicitly configured origins, and same-origin localhost when no explicit
-    allowlist is provided.
+    Rejects absent origins. Live sockets also require a session and exact host match.
     """
     if origin is None or not origin.strip():
-        return True
+        return False
 
     normalized_origin = origin.strip().rstrip("/").lower()
     normalized_allowed = {
-        item.strip().rstrip("/").lower()
-        for item in allowed_origins
-        if item and item.strip()
+        item.strip().rstrip("/").lower() for item in allowed_origins if item and item.strip()
     }
-    if normalized_origin in normalized_allowed:
-        return True
-
-    if not normalized_allowed:
-        parsed = urlparse(normalized_origin)
-        if parsed.scheme in ("http", "https") and parsed.hostname in (
-            "localhost",
-            "127.0.0.1",
-            "::1",
-        ):
-            return True
-
-    return False
+    return normalized_origin in normalized_allowed
 
 
 def mask_ip(ip: str) -> str:

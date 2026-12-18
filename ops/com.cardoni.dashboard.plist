@@ -29,8 +29,9 @@
     <string>127.0.0.1</string>
     <string>--port</string>
     <string>8420</string>
-    <string>--env-file</string>
-    <string>/Users/dashboard/code/dashboard/.env</string>
+    <string>--no-access-log</string>
+    <string>--ws-max-size</string>
+    <string>1024</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -39,6 +40,8 @@
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
     <key>PYTHONUNBUFFERED</key>
     <string>1</string>
+    <key>DASHBOARD_MODE</key>
+    <string>ha</string>
     <key>DASHBOARD_HOST</key>
     <string>127.0.0.1</string>
     <key>DASHBOARD_PORT</key>

@@ -1,525 +1,270 @@
-import React from "react";
-import {
-  Cloud,
-  CloudRain,
-  CloudSun,
-  Droplets,
-  Fan,
-  Flame,
-  Home,
-  Minus,
-  Moon,
-  Plus,
-  Power,
-  Snowflake,
-  Sparkles,
-  Sun,
-  Thermometer,
-  Wind,
-} from "lucide-react";
-import type { DashboardActions } from "../../api/client";
-import type {
-  DashboardSnapshot,
-  HvacAction,
-  HvacMode,
-  Thermostat,
-} from "../../types/dashboard";
-import { BubbleSlider, type BubbleAccent } from "../ui/BubbleSlider";
-import { GlassCard, type GlassHighlight } from "../ui/GlassCard";
+import { Cloud, Minus, Plus, Snowflake, Sun, Thermometer } from "lucide-react";
+import type { ThermostatCommandPayload } from "../../api/client";
+import type { HistoryPoint, HvacMode, Thermostat } from "../../types/dashboard";
+import { BubbleSlider } from "../ui/BubbleSlider";
+import { GlassCard } from "../ui/GlassCard";
 import { Sparkline } from "../ui/Sparkline";
+import { humanize, roomName, Summary, useCommand, type ViewProps } from "./controls";
 
-export interface ClimateViewProps {
-  snapshot: DashboardSnapshot;
-  actions: DashboardActions;
-}
+export type ClimateViewProps = ViewProps;
 
-const HVAC_MODES: { value: Exclude<HvacMode, "fan_only">; label: string }[] = [
-  { value: "off", label: "Off" },
-  { value: "heat", label: "Heat" },
-  { value: "cool", label: "Cool" },
-  { value: "heat_cool", label: "Heat/Cool" },
-  { value: "auto", label: "Auto" },
-];
+const modes: HvacMode[] = ["off", "heat", "cool", "heat_cool", "auto", "fan_only"];
+const presets: NonNullable<Thermostat["preset_mode"]>[] = ["home", "away", "sleep", "eco"];
+const fans: NonNullable<Thermostat["fan_mode"]>[] = ["auto", "on", "circulate"];
 
-const PRESET_MODES: {
-  value: Thermostat["preset_mode"];
+function Choices<T extends string>({
+  label,
+  selected,
+  options,
+  disabled,
+  submit,
+}: {
   label: string;
-}[] = [
-  { value: "home", label: "Home" },
-  { value: "away", label: "Away" },
-  { value: "sleep", label: "Sleep" },
-  { value: "eco", label: "Eco" },
-];
-
-const FAN_MODES: {
-  value: Thermostat["fan_mode"];
-  label: string;
-}[] = [
-  { value: "auto", label: "Auto" },
-  { value: "on", label: "On" },
-  { value: "circulate", label: "Circulate" },
-];
-
-function getWeatherIcon(condition: string | null): React.ReactNode {
-  const normalized = (condition ?? "").toLowerCase();
-  if (normalized.includes("rain") || normalized.includes("shower") || normalized.includes("storm")) {
-    return <CloudRain className="w-4 h-4 text-sky-500 dark:text-sky-400" />;
-  }
-  if (normalized.includes("sun") || normalized.includes("clear")) {
-    return <Sun className="w-4 h-4 text-amber-500 dark:text-amber-400" />;
-  }
-  if (normalized.includes("partly") || normalized.includes("mostly")) {
-    return <CloudSun className="w-4 h-4 text-amber-500 dark:text-amber-400" />;
-  }
-  return <Cloud className="w-4 h-4 text-slate-500 dark:text-slate-400" />;
-}
-
-function getActionBadge(action: HvacAction): {
-  label: string;
-  classes: string;
-  icon: React.ReactNode;
-} {
-  switch (action) {
-    case "heating":
-      return {
-        label: "Heating",
-        classes:
-          "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-        icon: <Flame className="w-3.5 h-3.5" />,
-      };
-    case "cooling":
-      return {
-        label: "Cooling",
-        classes:
-          "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
-        icon: <Snowflake className="w-3.5 h-3.5" />,
-      };
-    case "fan":
-      return {
-        label: "Fan",
-        classes:
-          "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-        icon: <Wind className="w-3.5 h-3.5" />,
-      };
-    case "off":
-      return {
-        label: "Off",
-        classes:
-          "bg-slate-200/80 dark:bg-white/[0.06] text-slate-600 dark:text-slate-400 border-slate-300/70 dark:border-white/[0.08]",
-        icon: <Power className="w-3.5 h-3.5" />,
-      };
-    case "idle":
-    default:
-      return {
-        label: "Idle",
-        classes:
-          "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/25",
-        icon: <Sparkles className="w-3.5 h-3.5" />,
-      };
-  }
-}
-
-function getThermostatHighlight(action: HvacAction): GlassHighlight {
-  if (action === "heating") return "amber";
-  if (action === "cooling") return "indigo";
-  if (action === "fan") return "emerald";
-  return "none";
-}
-
-function getThermostatAccent(thermostat: Thermostat): BubbleAccent {
-  if (thermostat.hvac_action === "heating" || thermostat.hvac_mode === "heat") {
-    return "amber";
-  }
-  if (thermostat.hvac_action === "cooling" || thermostat.hvac_mode === "cool") {
-    return "sky";
-  }
-  return "indigo";
-}
-
-function getPresetIcon(preset: Thermostat["preset_mode"]): React.ReactNode {
-  switch (preset) {
-    case "home":
-      return <Home className="w-3.5 h-3.5" />;
-    case "sleep":
-      return <Moon className="w-3.5 h-3.5" />;
-    case "eco":
-      return <Sparkles className="w-3.5 h-3.5" />;
-    case "away":
-    default:
-      return <Power className="w-3.5 h-3.5" />;
-  }
-}
-
-export const ClimateView: React.FC<ClimateViewProps> = ({
-  snapshot,
-  actions,
-}) => {
-  const { climate } = snapshot;
-  const { thermostats, room_sensors: roomSensors, outdoor_temp_f, outdoor_condition } = climate;
-
-  const indoorTemps =
-    roomSensors.length > 0
-      ? roomSensors.map((s) => s.temperature_f)
-      : thermostats.map((t) => t.current_temp_f);
-
-  const avgIndoorTemp =
-    indoorTemps.length > 0
-      ? indoorTemps.reduce((sum, val) => sum + val, 0) / indoorTemps.length
-      : null;
-
-  const primaryTargetTemp = thermostats[0]?.target_temp_f ?? null;
-
-  const handleStepTemp = (thermostat: Thermostat, delta: number) => {
-    const nextTemp = Math.min(
-      thermostat.max_temp_f,
-      Math.max(thermostat.min_temp_f, Math.round(thermostat.target_temp_f + delta))
-    );
-    if (nextTemp !== thermostat.target_temp_f) {
-      void actions.controlThermostat(thermostat.id, { target_temp_f: nextTemp });
-    }
-  };
-
+  selected: T | null;
+  options: T[];
+  disabled: boolean;
+  submit: (value: T) => void;
+}) {
+  if (!options.length) return null;
   return (
-    <div className="space-y-6">
-      {/* Outdoor Weather & Indoor Average Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Climate Control
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Thermostats, modes, and per-room comfort sensors
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Outdoor weather pill */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/80 dark:bg-slate-900/70 backdrop-blur-xl border border-slate-200/80 dark:border-white/[0.08] shadow-sm">
-            {getWeatherIcon(outdoor_condition)}
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Outdoor
-            </span>
-            <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {outdoor_temp_f !== null ? `${Math.round(outdoor_temp_f)}°F` : "—"}
-            </span>
-            {outdoor_condition && (
-              <>
-                <span className="text-slate-300 dark:text-slate-600">•</span>
-                <span className="text-xs text-slate-600 dark:text-slate-300">
-                  {outdoor_condition}
-                </span>
-              </>
-            )}
-          </div>
-
-          {/* Average indoor temp pill */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/80 dark:bg-slate-900/70 backdrop-blur-xl border border-slate-200/80 dark:border-white/[0.08] shadow-sm">
-            <Thermometer className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Avg Indoor
-            </span>
-            <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {avgIndoorTemp !== null ? `${avgIndoorTemp.toFixed(1)}°F` : "—"}
-            </span>
-          </div>
-        </div>
+    <fieldset className="min-w-0" disabled={disabled}>
+      <legend className="detail-note mb-2">{label}</legend>
+      <div className="flex flex-wrap gap-1.5">
+        {options.map((value) => (
+          <button
+            type="button"
+            className="detail-choice"
+            key={value}
+            aria-pressed={value === selected}
+            onClick={() => {
+              if (value !== selected) submit(value);
+            }}
+          >
+            {value === "heat_cool" ? "Heat / cool" : humanize(value)}
+          </button>
+        ))}
       </div>
+    </fieldset>
+  );
+}
 
-      {/* Thermostat Control Cards */}
-      <section className="space-y-3">
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {thermostats.map((thermostat) => {
-            const actionBadge = getActionBadge(thermostat.hvac_action);
-            const accent = getThermostatAccent(thermostat);
-            const isOff = thermostat.hvac_mode === "off";
-            const canDecrease = !isOff && thermostat.target_temp_f > thermostat.min_temp_f;
-            const canIncrease = !isOff && thermostat.target_temp_f < thermostat.max_temp_f;
+function TemperatureControl({
+  label,
+  value,
+  min,
+  max,
+  disabled,
+  submit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  submit: (value: number) => void;
+}) {
+  if (min >= max)
+    return (
+      <p className="detail-note">
+        {label} · {value}°F
+      </p>
+    );
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        className="detail-button"
+        disabled={disabled || value <= min}
+        aria-label={`Decrease ${label}`}
+        onClick={() => submit(Math.max(min, value - 1))}
+      >
+        <Minus size={17} aria-hidden />
+      </button>
+      <BubbleSlider
+        value={value}
+        min={min}
+        max={max}
+        label={label}
+        disabled={disabled}
+        unit="°F"
+        step={0.5}
+        onCommit={submit}
+        accent="amber"
+      />
+      <button
+        type="button"
+        className="detail-button"
+        disabled={disabled || value >= max}
+        aria-label={`Increase ${label}`}
+        onClick={() => submit(Math.min(max, value + 1))}
+      >
+        <Plus size={17} aria-hidden />
+      </button>
+    </div>
+  );
+}
 
-            return (
-              <GlassCard
-                key={thermostat.id}
-                title={thermostat.name}
-                subtitle={`Range ${thermostat.min_temp_f}°F – ${thermostat.max_temp_f}°F`}
-                icon={<Thermometer className="w-4 h-4" />}
-                highlight={getThermostatHighlight(thermostat.hvac_action)}
-                action={
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${actionBadge.classes}`}
-                  >
-                    {actionBadge.icon}
-                    {actionBadge.label}
-                  </span>
-                }
-              >
-                <div className="space-y-5">
-                  {/* Prominent Current Temp, Humidity, and Target Stepper */}
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="flex items-baseline gap-4">
-                      <div>
-                        <div className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
-                          Current
-                        </div>
-                        <div className="text-4xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
-                          {thermostat.current_temp_f.toFixed(1)}
-                          <span className="text-xl font-medium text-slate-400 dark:text-slate-500 ml-0.5">
-                            °F
-                          </span>
-                        </div>
-                      </div>
+function Trend({ points }: { points: HistoryPoint[] }) {
+  return points.length > 0 ? (
+    <div className="space-y-2">
+      <p className="detail-note">Temperature · Last 24 hours</p>
+      <Sparkline points={points} color="amber" height={56} unit="°F" showMinMax />
+    </div>
+  ) : null;
+}
 
-                      {thermostat.humidity_pct !== null && (
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07] text-xs font-medium text-slate-700 dark:text-slate-300 tabular-nums">
-                          <Droplets className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                          {Math.round(thermostat.humidity_pct)}%
-                        </div>
-                      )}
-                    </div>
-
-                    {/* - / + 1°F Step Buttons */}
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${thermostat.name} target temperature`}
-                        disabled={!canDecrease}
-                        onClick={() => handleStepTemp(thermostat, -1)}
-                        className="w-10 h-10 rounded-full flex items-center justify-center bg-slate-100 dark:bg-white/[0.07] hover:bg-slate-200 dark:hover:bg-white/[0.13] border border-slate-200/80 dark:border-white/[0.1] text-slate-800 dark:text-slate-100 transition active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-
-                      <div className="min-w-[68px] text-center">
-                        <div className="text-[10px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400">
-                          Target
-                        </div>
-                        <div className="text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                          {isOff ? "Off" : `${Math.round(thermostat.target_temp_f)}°F`}
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        aria-label={`Increase ${thermostat.name} target temperature`}
-                        disabled={!canIncrease}
-                        onClick={() => handleStepTemp(thermostat, 1)}
-                        className="w-10 h-10 rounded-full flex items-center justify-center bg-slate-100 dark:bg-white/[0.07] hover:bg-slate-200 dark:hover:bg-white/[0.13] border border-slate-200/80 dark:border-white/[0.1] text-slate-800 dark:text-slate-100 transition active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Tactile BubbleSlider */}
-                  <BubbleSlider
-                    value={thermostat.target_temp_f}
-                    min={thermostat.min_temp_f}
-                    max={thermostat.max_temp_f}
-                    step={1}
-                    unit="°F"
-                    label="Target Temperature"
-                    icon={<Thermometer className="w-4 h-4" />}
-                    accent={accent}
-                    disabled={isOff}
-                    onCommit={(val) => {
-                      void actions.controlThermostat(thermostat.id, {
-                        target_temp_f: val,
-                      });
-                    }}
-                  />
-
-                  {/* HVAC Mode Segmented Selector */}
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      HVAC Mode
-                    </div>
-                    <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.05] border border-slate-200/70 dark:border-white/[0.07]">
-                      {HVAC_MODES.map((mode) => {
-                        const active = thermostat.hvac_mode === mode.value;
-                        return (
-                          <button
-                            key={mode.value}
-                            type="button"
-                            onClick={() => {
-                              void actions.controlThermostat(thermostat.id, {
-                                hvac_mode: mode.value,
-                              });
-                            }}
-                            className={[
-                              "px-2 py-1.5 rounded-lg text-xs font-medium transition-all",
-                              active
-                                ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-200/80 dark:ring-white/15"
-                                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200",
-                            ].join(" ")}
-                          >
-                            {mode.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Preset Mode & Fan Mode Pills */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Preset
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {PRESET_MODES.map((preset) => {
-                          const active = thermostat.preset_mode === preset.value;
-                          return (
-                            <button
-                              key={preset.value}
-                              type="button"
-                              onClick={() => {
-                                void actions.controlThermostat(thermostat.id, {
-                                  preset_mode: preset.value,
-                                });
-                              }}
-                              className={[
-                                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
-                                active
-                                  ? "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/40"
-                                  : "bg-slate-100/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-400 border-slate-200/70 dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-slate-200",
-                              ].join(" ")}
-                            >
-                              {getPresetIcon(preset.value)}
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Fan
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {FAN_MODES.map((fan) => {
-                          const active = thermostat.fan_mode === fan.value;
-                          return (
-                            <button
-                              key={fan.value}
-                              type="button"
-                              onClick={() => {
-                                void actions.controlThermostat(thermostat.id, {
-                                  fan_mode: fan.value,
-                                });
-                              }}
-                              className={[
-                                "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
-                                active
-                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40"
-                                  : "bg-slate-100/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-400 border-slate-200/70 dark:border-white/[0.08] hover:text-slate-900 dark:hover:text-slate-200",
-                              ].join(" ")}
-                            >
-                              <Fan className="w-3.5 h-3.5" />
-                              {fan.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 24-Hour Temperature Sparkline */}
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                      24-Hour Temperature
-                    </div>
-                    <Sparkline
-                      points={thermostat.history_24h}
-                      color={accent}
-                      height={54}
-                      unit="°F"
-                      showMinMax
-                    />
-                  </div>
-                </div>
-              </GlassCard>
-            );
-          })}
+function Zone({ snapshot, actions, thermostat: zone }: ViewProps & { thermostat: Thermostat }) {
+  const { busy, run } = useCommand();
+  const change = (command: ThermostatCommandPayload) => {
+    void run(() => actions.controlThermostat(zone.id, command));
+  };
+  const { target_temp_low_f: low, target_temp_high_f: high, target_temp_f: target } = zone;
+  const demo = snapshot.mode === "demo";
+  const disabled = busy || zone.hvac_mode === "off";
+  const action = zone.hvac_action ? humanize(zone.hvac_action) : humanize(zone.hvac_mode);
+  return (
+    <GlassCard>
+      <section className="space-y-5" aria-label={zone.name}>
+        <div className="detail-row">
+          <div>
+            <h3>{zone.name}</h3>
+            <p className="detail-note">
+              {roomName(snapshot, zone.room_id)} · {action}
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-3xl tracking-tight font-medium">{zone.current_temp_f}°F</p>
+            {zone.humidity_pct != null && <p className="detail-note">{zone.humidity_pct}% humidity</p>}
+          </div>
         </div>
+        {target != null ? (
+          <TemperatureControl
+            label="Target"
+            value={target}
+            min={zone.min_temp_f}
+            max={zone.max_temp_f}
+            disabled={disabled}
+            submit={(value) => change({ target_temp_f: value })}
+          />
+        ) : (
+          low != null &&
+          high != null && (
+            <div className="space-y-2">
+              <TemperatureControl
+                label="Heat to"
+                value={low}
+                min={zone.min_temp_f}
+                max={high - 0.5}
+                disabled={disabled}
+                submit={(value) => change({ target_temp_low_f: value, target_temp_high_f: high })}
+              />
+              <TemperatureControl
+                label="Cool to"
+                value={high}
+                min={low + 0.5}
+                max={zone.max_temp_f}
+                disabled={disabled}
+                submit={(value) => change({ target_temp_low_f: low, target_temp_high_f: value })}
+              />
+            </div>
+          )
+        )}
+        <Choices
+          label="Mode"
+          selected={zone.hvac_mode}
+          options={zone.hvac_modes ?? (demo ? modes : [])}
+          disabled={busy}
+          submit={(value) => change({ hvac_mode: value })}
+        />
+        <Choices
+          label="Preset"
+          selected={zone.preset_mode}
+          options={zone.preset_modes ?? (demo ? presets : [])}
+          disabled={busy}
+          submit={(value) => change({ preset_mode: value })}
+        />
+        <Choices
+          label="Fan"
+          selected={zone.fan_mode}
+          options={zone.fan_modes ?? (demo ? fans : [])}
+          disabled={busy}
+          submit={(value) => change({ fan_mode: value })}
+        />
+        <Trend points={zone.history_24h} />
       </section>
+    </GlassCard>
+  );
+}
 
-      {/* Per-Room Climate Sensor Grid */}
-      {roomSensors.length > 0 && (
+export function ClimateView({ snapshot, actions }: ViewProps) {
+  const { thermostats, room_sensors, outdoor_temp_f, outdoor_condition } = snapshot.climate;
+  const temperatures = room_sensors.length
+    ? room_sensors.map((s) => s.temperature_f)
+    : thermostats.map((t) => t.current_temp_f);
+  const indoor = temperatures.length ? temperatures.reduce((a, b) => a + b, 0) / temperatures.length : null;
+  const target = thermostats[0]?.target_temp_f;
+  const weather = [
+    outdoor_temp_f != null && `${outdoor_temp_f}°F outside`,
+    outdoor_condition && humanize(outdoor_condition),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const Icon = /sun|clear/i.test(weather)
+    ? Sun
+    : /snow/i.test(weather)
+      ? Snowflake
+      : weather
+        ? Cloud
+        : Thermometer;
+  return (
+    <div className="detail">
+      <Summary icon={Icon} title={indoor != null ? `${indoor.toFixed(1)}°F indoors` : "Climate"}>
+        {weather}
+      </Summary>
+      <div className="detail-grid">
+        {thermostats.map((zone) => (
+          <Zone key={zone.id} thermostat={zone} snapshot={snapshot} actions={actions} />
+        ))}
+      </div>
+      {indoor == null && (
+        <p className="detail-note">
+          No indoor readings. Check the thermostat and temperature sensors in Home Assistant.
+        </p>
+      )}
+      {room_sensors.length > 0 && (
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Room Climate Sensors
-            </h3>
-            {primaryTargetTemp !== null && (
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Delta vs. {Math.round(primaryTargetTemp)}°F primary target
+          <div className="detail-row">
+            <h2>Rooms</h2>
+            {target != null && (
+              <span className="detail-note">
+                Compared with {thermostats[0].name} · {target}°F
               </span>
             )}
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {roomSensors.map((sensor) => {
-              const delta =
-                primaryTargetTemp !== null
-                  ? sensor.temperature_f - primaryTargetTemp
-                  : null;
-
-              let deltaLabel = "—";
-              let deltaClasses =
-                "bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-400";
-              let sparkColor = "indigo";
-
-              if (delta !== null) {
-                if (Math.abs(delta) < 0.3) {
-                  deltaLabel = "On target";
-                  deltaClasses =
-                    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
-                  sparkColor = "emerald";
-                } else if (delta > 0) {
-                  deltaLabel = `+${delta.toFixed(1)}°F`;
-                  deltaClasses =
-                    "bg-amber-500/15 text-amber-700 dark:text-amber-300";
-                  sparkColor = "amber";
-                } else {
-                  deltaLabel = `${delta.toFixed(1)}°F`;
-                  deltaClasses = "bg-sky-500/15 text-sky-700 dark:text-sky-300";
-                  sparkColor = "sky";
-                }
-              }
-
+          <div className="detail-small-grid">
+            {room_sensors.map((sensor) => {
+              const delta = target != null ? sensor.temperature_f - target : null;
               return (
-                <GlassCard key={sensor.id} padding="sm">
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {sensor.room_name}
-                      </h4>
-                      <div className="flex items-center gap-2.5 mt-1">
-                        <span className="text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                          {sensor.temperature_f.toFixed(1)}°F
-                        </span>
-                        {sensor.humidity_pct !== null && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
-                            <Droplets className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
-                            {Math.round(sensor.humidity_pct)}%
-                          </span>
+                <GlassCard key={sensor.id}>
+                  <div className="space-y-3">
+                    <h3>{sensor.room_name}</h3>
+                    <div className="detail-row">
+                      <div>
+                        <span className="text-xl">{sensor.temperature_f}°F</span>
+                        {sensor.humidity_pct != null && (
+                          <p className="detail-note">{sensor.humidity_pct}% humidity</p>
                         )}
                       </div>
+                      {delta != null && (
+                        <span className="detail-note">
+                          {Math.abs(delta) < 0.3
+                            ? "On target"
+                            : `${delta > 0 ? "+" : ""}${delta.toFixed(1)}°F`}
+                        </span>
+                      )}
                     </div>
-
-                    <span
-                      className={`flex-shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${deltaClasses}`}
-                    >
-                      {deltaLabel}
-                    </span>
+                    <Trend points={sensor.history_24h} />
                   </div>
-
-                  <Sparkline
-                    points={sensor.history_24h}
-                    color={sparkColor}
-                    height={44}
-                    unit="°F"
-                    showMinMax
-                  />
                 </GlassCard>
               );
             })}
@@ -528,4 +273,4 @@ export const ClimateView: React.FC<ClimateViewProps> = ({
       )}
     </div>
   );
-};
+}
